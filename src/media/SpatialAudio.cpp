@@ -12,6 +12,19 @@
 #include <vector>
 
 namespace btvos::media {
+namespace {
+
+bool IsMulticastIpv4(const in_addr& addr) {
+    uint32_t host_order = ntohl(addr.s_addr);
+    return (host_order & 0xF0000000U) == 0xE0000000U;
+}
+
+uint64_t NowMicros() {
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+}
+
+} // namespace
 
 SpatialAudio::SpatialAudio()
     : outputs_{{
@@ -95,6 +108,17 @@ void SpatialAudio::StreamLoop() {
     addr.sin_port = htons(target_port_);
     ::inet_pton(AF_INET, target_host_.c_str(), &addr.sin_addr);
 
+    bool mcast = IsMulticastIpv4(addr.sin_addr);
+    is_multicast_.store(mcast);
+
+    if (sock >= 0 && mcast) {
+        unsigned char ttl = 4;
+        unsigned char loop = 1;
+        ::setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+        ::setsockopt(sock, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
+        std::cout << "[SpatialAudio] Multi-room multicast enabled on group " << target_host_ << "\n";
+    }
+
     constexpr uint32_t kFrames = 256;
     std::vector<float> pcm(kFrames * kNumChannels, 0.0f);
     std::vector<uint8_t> packet(sizeof(UdpPcmPacketHeader) + pcm.size() * sizeof(float));
@@ -148,6 +172,7 @@ void SpatialAudio::StreamLoop() {
 
         UdpPcmPacketHeader hdr{};
         hdr.sequence = seq++;
+        hdr.timestamp_us = NowMicros();
         std::memcpy(packet.data(), &hdr, sizeof(hdr));
         std::memcpy(packet.data() + sizeof(hdr), pcm.data(), pcm.size() * sizeof(float));
 

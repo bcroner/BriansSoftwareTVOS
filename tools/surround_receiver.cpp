@@ -42,6 +42,7 @@ struct UdpPcmPacketHeader {
     uint32_t sample_rate;
     uint32_t frames_per_packet;
     uint64_t sequence;
+    uint64_t timestamp_us;
 };
 #pragma pack(pop)
 
@@ -116,10 +117,9 @@ void SdlAudioCallback(void* userdata, uint8_t* stream, int len) {
 } // namespace
 
 int main(int argc, char** argv) {
-    uint16_t port = 9140;
-    if (argc > 1) {
-        port = static_cast<uint16_t>(std::stoi(argv[1]));
-    }
+    uint16_t port = (argc > 1) ? static_cast<uint16_t>(std::stoi(argv[1])) : 9140;
+    std::string mcast_group = (argc > 2) ? argv[2] : "239.255.9.14";
+    std::string room_name = (argc > 3) ? argv[3] : "Zone-1";
 
     std::signal(SIGINT, HandleSigInt);
     std::signal(SIGTERM, HandleSigInt);
@@ -132,6 +132,9 @@ int main(int argc, char** argv) {
 
     int reuse = 1;
     ::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#ifdef SO_REUSEPORT
+    ::setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
+#endif
 
     sockaddr_in bind_addr{};
     bind_addr.sin_family = AF_INET;
@@ -142,6 +145,18 @@ int main(int argc, char** argv) {
         std::cerr << "[Receiver] Failed to bind UDP port " << port << "\n";
         ::close(sock);
         return 1;
+    }
+
+    in_addr group_addr{};
+    if (!mcast_group.empty() && ::inet_pton(AF_INET, mcast_group.c_str(), &group_addr) == 1) {
+        if ((ntohl(group_addr.s_addr) & 0xF0000000U) == 0xE0000000U) {
+            ip_mreq mreq{};
+            mreq.imr_multiaddr = group_addr;
+            mreq.imr_interface.s_addr = htonl(INADDR_ANY);
+            if (::setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) == 0) {
+                std::cout << "[" << room_name << "] Joined multicast group " << mcast_group << ":" << port << "\n";
+            }
+        }
     }
 
     timeval tv{};
@@ -176,7 +191,7 @@ int main(int argc, char** argv) {
     }
     SDL_PauseAudioDevice(dev, 0);
     const char* driver_name = SDL_GetCurrentAudioDriver();
-    std::cout << "[BriansWirelessSurroundSound] Listening on UDP :" << port
+    std::cout << "[" << room_name << "] Listening on UDP :" << port
               << " | Backend: " << (driver_name ? driver_name : "SDL2") << " (" << obtained.freq << " Hz)\n";
 #else
     snd_pcm_t* alsa_handle = nullptr;
@@ -187,7 +202,7 @@ int main(int argc, char** argv) {
         ::close(sock);
         return 1;
     }
-    std::cout << "[BriansWirelessSurroundSound] Listening on UDP :" << port << " | Backend: ALSA (48000 Hz)\n";
+    std::cout << "[" << room_name << "] Listening on UDP :" << port << " | Backend: ALSA (48000 Hz)\n";
 #endif
 
     std::vector<uint8_t> rx_buf(65536);
@@ -234,7 +249,7 @@ int main(int argc, char** argv) {
         auto now = std::chrono::steady_clock::now();
         if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_print).count() >= 250) {
             last_print = now;
-            std::cout << "\r[PKTS:" << std::setw(6) << packets_rx << " SEQ:" << std::setw(6) << last_seq << "] ";
+            std::cout << "\r[" << room_name << " PKTS:" << std::setw(6) << packets_rx << " SEQ:" << std::setw(6) << last_seq << "] ";
             for (size_t ch = 0; ch < kNumChannels; ++ch) {
                 int bars = static_cast<int>(std::round(std::clamp(peak_levels[ch], 0.0f, 1.0f) * 4.0f));
                 std::cout << kLabels[ch] << ":" << std::string(bars, '#') << std::string(4 - bars, '.') << " ";
@@ -244,7 +259,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::cout << "\n[Receiver] Shutting down.\n";
+    std::cout << "\n[" << room_name << "] Shutting down.\n";
 #ifndef BTVOS_DRM_BACKEND
     SDL_CloseAudioDevice(dev);
     SDL_Quit();

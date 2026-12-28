@@ -18,14 +18,17 @@ struct AudioOutputDevice {
     ChannelLayout layout;
 };
 
+#pragma pack(push, 1)
 struct UdpPcmPacketHeader {
     uint32_t magic{0x42575353};
-    uint16_t version{1};
+    uint16_t version{2};
     uint16_t channels{14};
     uint32_t sample_rate{48000};
     uint32_t frames_per_packet{256};
     uint64_t sequence{0};
+    uint64_t timestamp_us{0};
 };
+#pragma pack(pop)
 
 class SpatialAudio {
 public:
@@ -54,6 +57,7 @@ public:
     const std::array<AudioOutputDevice, 3>& Outputs() const { return outputs_; }
     ChannelLayout CurrentLayout() const { return layout_; }
     bool IsStreaming() const { return streaming_.load(); }
+    bool IsMulticast() const { return is_multicast_.load(); }
     uint64_t PacketsSent() const { return packets_sent_.load(); }
     std::array<float, kNumChannels> GetChannelLevels() const;
 
@@ -72,6 +76,7 @@ private:
     uint16_t target_port_{9140};
 
     std::atomic<bool> streaming_{false};
+    std::atomic<bool> is_multicast_{false};
     std::atomic<bool> active_playback_{false};
     std::atomic<bool> stop_requested_{false};
     std::atomic<uint64_t> packets_sent_{0};
