@@ -52,7 +52,17 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     const float sw = static_cast<float>(screen_w);
     const float sh = static_cast<float>(screen_h);
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.2", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+    if (media.IsFullscreen() && !media.ActiveUri().empty()) {
+        comp.DrawVideoFrame(0.0f, 0.0f, sw, sh, 1.0f);
+        comp.DrawRect(0.0f, sh - 72.0f, sw, 72.0f, 0.02f, 0.03f, 0.05f, 0.78f);
+        std::string hud = std::string(media.IsPlaying() ? "PLAYING [" : "PAUSED [") +
+                          media.HardwareBackend() + "]: " + media.ActiveUri() +
+                          "   (F: PIP  SPACE: PAUSE  BACKSPACE: EXIT)";
+        FontRenderer::DrawText(hud, 40.0f, sh - 46.0f, 2.2f, 0.90f, 0.96f, 1.0f, 0.95f);
+        return;
+    }
+
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.3", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);
@@ -65,6 +75,10 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     float hero_h = sh * 0.34f;
     comp.DrawRect(60.0f, hero_y, sw - 120.0f, hero_h, hr, hg, hb, 0.95f);
 
+    if (!media.ActiveUri().empty()) {
+        comp.DrawVideoFrame(60.0f, hero_y, sw - 120.0f, hero_h, 0.55f);
+    }
+
     if (current) {
         FontRenderer::DrawText(current->title, 96.0f, hero_y + 36.0f, 5.5f, 1.0f, 1.0f, 1.0f, 1.0f);
         FontRenderer::DrawText(current->subtitle, 96.0f, hero_y + 92.0f, 3.0f, 0.82f, 0.88f, 0.95f, 0.92f);
@@ -72,9 +86,10 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (!media.ActiveUri().empty()) {
-        std::string status = std::string(media.IsPlaying() ? "NOW PLAYING: " : "PAUSED: ") + media.ActiveUri();
-        float status_w = FontRenderer::MeasureWidth(status, 2.2f);
-        FontRenderer::DrawText(status, sw - 96.0f - status_w, hero_y + hero_h - 42.0f, 2.2f, 0.25f, 0.95f, 0.55f, 1.0f);
+        std::string status = std::string(media.IsPlaying() ? "HLS [" : "PAUSED [") +
+                             media.HardwareBackend() + "]: " + media.ActiveUri() + " (F: FULLSCREEN)";
+        float status_w = FontRenderer::MeasureWidth(status, 2.0f);
+        FontRenderer::DrawText(status, sw - 96.0f - status_w, hero_y + hero_h - 42.0f, 2.0f, 0.25f, 0.95f, 0.55f, 1.0f);
     }
 
     const auto& shelves = grid.Shelves();

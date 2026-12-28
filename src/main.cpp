@@ -7,6 +7,7 @@
 
 #include <SDL.h>
 #include <iostream>
+#include <vector>
 
 int main(int argc, char** argv) {
     (void)argc;
@@ -18,7 +19,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.2.0 (10-Foot Shell Preview)",
+        "BriansSoftwareTVOS v0.3.0 (BriansFlix HLS + VideoToolbox)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
@@ -35,6 +36,10 @@ int main(int argc, char** argv) {
     spatial_audio.BindWirelessSurroundTarget("btvos-surround://9.1.4-living-room");
     home_shelf.PopulateDefaults(focus_grid);
 
+    std::vector<uint8_t> upload_rgba;
+    int upload_w = 0;
+    int upload_h = 0;
+
     bool running = true;
     uint64_t last_ticks = SDL_GetTicks64();
 
@@ -49,7 +54,19 @@ int main(int argc, char** argv) {
                 running = false;
             } else if (ev.type == SDL_KEYDOWN) {
                 switch (ev.key.keysym.sym) {
-                    case SDLK_ESCAPE: running = false; break;
+                    case SDLK_ESCAPE:
+                        if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
+                        else running = false;
+                        break;
+                    case SDLK_BACKSPACE:
+                        if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
+                        else media_engine.Stop();
+                        break;
+                    case SDLK_f:
+                        if (!media_engine.ActiveUri().empty()) {
+                            media_engine.SetFullscreen(!media_engine.IsFullscreen());
+                        }
+                        break;
                     case SDLK_UP:     focus_grid.HandleInput(btvos::core::NavDirection::Up); break;
                     case SDLK_DOWN:   focus_grid.HandleInput(btvos::core::NavDirection::Down); break;
                     case SDLK_LEFT:   focus_grid.HandleInput(btvos::core::NavDirection::Left); break;
@@ -57,7 +74,7 @@ int main(int argc, char** argv) {
                     case SDLK_SPACE:  media_engine.TogglePlayPause(); break;
                     case SDLK_RETURN:
                         if (const auto* item = focus_grid.CurrentItem()) {
-                            std::cout << "[Shell] Selected: " << item->title << " (" << item->subtitle << ")\n";
+                            std::cout << "[Shell] Selected: " << item->title << "\n";
                             media_engine.OpenStream(item->action_uri);
                         }
                         break;
@@ -68,6 +85,10 @@ int main(int argc, char** argv) {
 
         focus_grid.Update(dt);
 
+        if (media_engine.AcquireLatestFrame(upload_rgba, upload_w, upload_h)) {
+            compositor.UploadVideoFrame(upload_rgba.data(), upload_w, upload_h);
+        }
+
         int w = 1280, h = 720;
         SDL_GL_GetDrawableSize(window, &w, &h);
         compositor.BeginFrame(w, h);
@@ -76,6 +97,7 @@ int main(int argc, char** argv) {
         SDL_GL_SwapWindow(window);
     }
 
+    media_engine.Stop();
     SDL_GL_DeleteContext(gl_ctx);
     SDL_DestroyWindow(window);
     SDL_Quit();
