@@ -2,6 +2,7 @@
 #include "btvos/ui/HomeShelf.hpp"
 #include "btvos/ui/FontRenderer.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -10,6 +11,18 @@
 
 namespace btvos::ui {
 namespace {
+
+constexpr std::array<const char*, 3> kResPresets = {
+    "3840X2160 4K HDR10 120HZ",
+    "1920X1080 FULL HD 60HZ",
+    "1280X720 HD WINDOWED"
+};
+
+constexpr std::array<const char*, 3> kSurroundHosts = {
+    "127.0.0.1",
+    "192.168.1.91",
+    "239.255.9.14"
+};
 
 std::string FormattedLocalClock() {
     auto now = std::chrono::system_clock::now();
@@ -32,10 +45,10 @@ void HomeShelf::PopulateDefaults(core::FocusGrid& grid) {
         "TOP APPS",
         {
             {1, "BRIANSFLIX", "4K HDR + SPATIAL AUDIO", "bflix://home", 0.72f, 0.12f, 0.18f},
-            {2, "BRIANSMUSIC", "LOSSLESS HI-FI STREAMING", "bmusic://home", 0.14f, 0.58f, 0.34f},
+            {2, "BRIANSMUSIC", "LOSSLESS HI-FI + 9.1.4 VISUALIZER", "bmusic://home", 0.14f, 0.58f, 0.34f},
             {3, "BRIANSGAMEENGINE", "LIVING ROOM ARCADE", "bgame://launcher", 0.18f, 0.38f, 0.78f},
             {4, "FREESPEECHPLACE", "LIVE STREAMS & CHANNELS", "bfsp://feed", 0.22f, 0.24f, 0.30f},
-            {5, "SETTINGS", "DISPLAY, EARC & NETWORK", "btvos://settings", 0.32f, 0.35f, 0.40f}
+            {5, "SETTINGS", "DISPLAY, EARC & 9.1.4 NETWORK", "btvos://settings", 0.32f, 0.35f, 0.40f}
         }
     });
 
@@ -49,11 +62,75 @@ void HomeShelf::PopulateDefaults(core::FocusGrid& grid) {
     });
 }
 
+void HomeShelf::OpenUri(const std::string& uri, media::MediaEngine& media, media::SpatialAudio& audio) {
+    if (uri == "btvos://settings") {
+        active_screen_ = ActiveScreen::Settings;
+        settings_row_ = 0;
+        return;
+    }
+    if (uri == "bmusic://home") {
+        active_screen_ = ActiveScreen::MusicVisualizer;
+        if (media.ActiveUri().empty()) {
+            media.OpenStream("bmusic://stream/spatial-master-9.1.4");
+            media.SetFullscreen(false);
+        }
+        audio.SetActivePlayback(true);
+        return;
+    }
+    media.OpenStream(uri);
+}
+
+bool HomeShelf::CloseModalScreen() {
+    if (active_screen_ != ActiveScreen::Home) {
+        active_screen_ = ActiveScreen::Home;
+        return true;
+    }
+    return false;
+}
+
+bool HomeShelf::HandleScreenInput(core::NavDirection dir, media::MediaEngine& media, media::SpatialAudio& audio) {
+    if (active_screen_ == ActiveScreen::Home) return false;
+
+    if (dir == core::NavDirection::Back) {
+        active_screen_ = ActiveScreen::Home;
+        return true;
+    }
+
+    if (active_screen_ == ActiveScreen::MusicVisualizer) {
+        if (dir == core::NavDirection::PlayPause || dir == core::NavDirection::Select) {
+            media.TogglePlayPause();
+        }
+        return true;
+    }
+
+    constexpr size_t kNumRows = 4;
+    if (dir == core::NavDirection::Up) {
+        settings_row_ = (settings_row_ == 0) ? (kNumRows - 1) : (settings_row_ - 1);
+    } else if (dir == core::NavDirection::Down) {
+        settings_row_ = (settings_row_ + 1) % kNumRows;
+    } else if (dir == core::NavDirection::Left || dir == core::NavDirection::Right || dir == core::NavDirection::Select) {
+        int step = (dir == core::NavDirection::Left) ? -1 : 1;
+        if (settings_row_ == 0) {
+            resolution_idx_ = (resolution_idx_ + kResPresets.size() + step) % kResPresets.size();
+        } else if (settings_row_ == 1) {
+            audio.CycleOutputDevice();
+        } else if (settings_row_ == 2) {
+            host_idx_ = (host_idx_ + kSurroundHosts.size() + step) % kSurroundHosts.size();
+            audio.BindWirelessSurroundTarget(audio.ActiveOutput().id, kSurroundHosts[host_idx_], udp_port_);
+        } else if (settings_row_ == 3) {
+            udp_port_ = static_cast<uint16_t>(udp_port_ + step);
+            audio.BindWirelessSurroundTarget(audio.ActiveOutput().id, kSurroundHosts[host_idx_], udp_port_);
+        }
+    }
+    return true;
+}
+
 void HomeShelf::TriggerAudioOverlay(float duration_sec) {
     audio_overlay_timer_ = duration_sec;
 }
 
 void HomeShelf::Update(float dt) {
+    anim_time_ += dt;
     if (audio_overlay_timer_ > 0.0f) {
         audio_overlay_timer_ = std::max(0.0f, audio_overlay_timer_ - dt);
     }
@@ -122,11 +199,96 @@ void HomeShelf::RenderAudioOverlay(core::Compositor& comp, const media::SpatialA
     }
 }
 
+void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaEngine& media,
+                                     const media::SpatialAudio& audio, float sw, float sh) {
+    comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.06f, 0.08f, 0.13f, 0.96f);
+    FontRenderer::DrawText("SYSTEM SETTINGS (BTVOS://SETTINGS)", 96.0f, 88.0f, 3.8f, 1.0f, 1.0f, 1.0f, 1.0f);
+    FontRenderer::DrawText("UP/DOWN: SELECT   LEFT/RIGHT/ENTER: CHANGE   BACKSPACE: HOME",
+                           96.0f, 134.0f, 2.0f, 0.60f, 0.78f, 0.95f, 0.90f);
+
+    const std::array<std::pair<std::string, std::string>, 4> rows = {{
+        {"DISPLAY OUTPUT MODE", kResPresets[resolution_idx_]},
+        {"AUDIO OUTPUT DEVICE", audio.ActiveOutput().label},
+        {"WIRELESS SURROUND IP", kSurroundHosts[host_idx_]},
+        {"9.1.4 UDP PCM PORT", std::to_string(udp_port_)}
+    }};
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+        float ry = 185.0f + static_cast<float>(i) * 68.0f;
+        bool focused = (i == settings_row_);
+        comp.DrawRoundedCard(96.0f, ry, sw - 192.0f, 52.0f,
+                             focused ? 0.16f : 0.10f,
+                             focused ? 0.32f : 0.13f,
+                             focused ? 0.44f : 0.20f, focused);
+        FontRenderer::DrawText(rows[i].first, 120.0f, ry + 16.0f, 2.4f, 0.92f, 0.95f, 1.0f, 1.0f);
+        float val_w = FontRenderer::MeasureWidth(rows[i].second, 2.4f);
+        FontRenderer::DrawText(rows[i].second, sw - 120.0f - val_w, ry + 16.0f, 2.4f,
+                               0.32f, 0.96f, 0.62f, 1.0f);
+    }
+
+    float info_y = sh - 165.0f;
+    comp.DrawRect(96.0f, info_y, sw - 192.0f, 84.0f, 0.04f, 0.06f, 0.10f, 0.90f);
+    FontRenderer::DrawText("VIDEO PIPELINE: " + media.HardwareBackend() +
+                           "   |   UDP PACKETS SENT: " + std::to_string(audio.PacketsSent()),
+                           118.0f, info_y + 18.0f, 2.0f, 0.72f, 0.85f, 0.96f, 0.95f);
+    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 0.7.0",
+                           118.0f, info_y + 50.0f, 1.8f, 0.58f, 0.70f, 0.82f, 0.90f);
+}
+
+void HomeShelf::RenderMusicVisualizer(core::Compositor& comp, const media::MediaEngine& media,
+                                      const media::SpatialAudio& audio, float sw, float sh) {
+    comp.DrawRect(0.0f, 0.0f, sw, sh, 0.03f, 0.04f, 0.08f, 1.0f);
+    FontRenderer::DrawText("BRIANSSTREAMINGMUSIC  |  9.1.4 LOSSLESS SPATIAL STAGE",
+                           64.0f, 32.0f, 3.0f, 0.30f, 0.95f, 0.65f, 1.0f);
+    std::string state = std::string(media.IsPlaying() ? "PLAYING: " : "PAUSED: ") + audio.ActiveOutput().label;
+    FontRenderer::DrawText(state, 64.0f, 72.0f, 2.2f, 0.82f, 0.90f, 0.98f, 0.92f);
+
+    const auto levels = audio.GetChannelLevels();
+    const float margin_x = 72.0f;
+    const float usable_w = sw - margin_x * 2.0f;
+    const float slot_w = usable_w / static_cast<float>(media::SpatialAudio::kNumChannels);
+    const float bar_w = std::max(18.0f, slot_w - 16.0f);
+    const float base_y = sh - 120.0f;
+    const float max_h = sh - 260.0f;
+
+    for (size_t i = 0; i < media::SpatialAudio::kNumChannels; ++i) {
+        float wave = 0.12f * std::abs(std::sin(anim_time_ * 3.5f + static_cast<float>(i) * 0.6f));
+        float lvl = std::clamp(levels[i] + (media.IsPlaying() ? wave : 0.0f), 0.04f, 1.0f);
+        float bh = max_h * lvl;
+        float bx = margin_x + static_cast<float>(i) * slot_w;
+
+        comp.DrawRect(bx, base_y - max_h, bar_w, max_h, 0.08f, 0.11f, 0.18f, 0.70f);
+        float r = 0.15f + 0.80f * lvl;
+        float g = 0.92f - 0.45f * lvl;
+        float b = 0.55f + 0.35f * (1.0f - lvl);
+        comp.DrawRect(bx, base_y - bh, bar_w, bh, r, g, b, 0.95f);
+        FontRenderer::DrawText(media::SpatialAudio::kChannelLabels[i], bx + 4.0f, base_y + 14.0f, 2.2f, 0.90f, 0.95f, 1.0f, 1.0f);
+    }
+
+    FontRenderer::DrawText("SPACE: PLAY/PAUSE   -/+: VOLUME   O: OUTPUT   BACKSPACE: HOME",
+                           64.0f, sh - 46.0f, 2.0f, 0.65f, 0.78f, 0.90f, 0.92f);
+}
+
 void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
                        const media::MediaEngine& media, const media::SpatialAudio& audio,
                        int screen_w, int screen_h) {
     const float sw = static_cast<float>(screen_w);
     const float sh = static_cast<float>(screen_h);
+
+    if (active_screen_ == ActiveScreen::Settings) {
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.7", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        std::string clock_str = FormattedLocalClock();
+        FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
+        RenderSettingsScreen(comp, media, audio, sw, sh);
+        RenderAudioOverlay(comp, audio, sw, sh);
+        return;
+    }
+
+    if (active_screen_ == ActiveScreen::MusicVisualizer) {
+        RenderMusicVisualizer(comp, media, audio, sw, sh);
+        RenderAudioOverlay(comp, audio, sw, sh);
+        return;
+    }
 
     if (media.IsFullscreen() && !media.ActiveUri().empty()) {
         comp.DrawVideoFrame(0.0f, 0.0f, sw, sh, 1.0f);
@@ -141,7 +303,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
         return;
     }
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.5", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.7", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);

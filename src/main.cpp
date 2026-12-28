@@ -26,10 +26,12 @@ void DispatchAction(btvos::core::InputAction action,
                     bool& running) {
     switch (action) {
         case btvos::core::InputAction::Quit:
+            if (home_shelf.CloseModalScreen()) return;
             if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
             else running = false;
             break;
         case btvos::core::InputAction::Back:
+            if (home_shelf.CloseModalScreen()) return;
             if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
             else media_engine.Stop();
             break;
@@ -39,16 +41,24 @@ void DispatchAction(btvos::core::InputAction action,
             }
             break;
         case btvos::core::InputAction::NavUp:
-            focus_grid.HandleInput(btvos::core::NavDirection::Up);
+            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Up, media_engine, spatial_audio)) {
+                focus_grid.HandleInput(btvos::core::NavDirection::Up);
+            }
             break;
         case btvos::core::InputAction::NavDown:
-            focus_grid.HandleInput(btvos::core::NavDirection::Down);
+            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Down, media_engine, spatial_audio)) {
+                focus_grid.HandleInput(btvos::core::NavDirection::Down);
+            }
             break;
         case btvos::core::InputAction::NavLeft:
-            focus_grid.HandleInput(btvos::core::NavDirection::Left);
+            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Left, media_engine, spatial_audio)) {
+                focus_grid.HandleInput(btvos::core::NavDirection::Left);
+            }
             break;
         case btvos::core::InputAction::NavRight:
-            focus_grid.HandleInput(btvos::core::NavDirection::Right);
+            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Right, media_engine, spatial_audio)) {
+                focus_grid.HandleInput(btvos::core::NavDirection::Right);
+            }
             break;
         case btvos::core::InputAction::PlayPause:
             media_engine.TogglePlayPause();
@@ -66,9 +76,11 @@ void DispatchAction(btvos::core::InputAction action,
             home_shelf.TriggerAudioOverlay();
             break;
         case btvos::core::InputAction::Select:
-            if (const auto* item = focus_grid.CurrentItem()) {
-                std::cout << "[Shell] Selected: " << item->title << "\n";
-                media_engine.OpenStream(item->action_uri);
+            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Select, media_engine, spatial_audio)) {
+                if (const auto* item = focus_grid.CurrentItem()) {
+                    std::cout << "[Shell] Selected: " << item->title << "\n";
+                    home_shelf.OpenUri(item->action_uri, media_engine, spatial_audio);
+                }
             }
             break;
         case btvos::core::InputAction::None:
@@ -136,7 +148,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.6.0 (10-Foot Shell + DRM/KMS Ready)",
+        "BriansSoftwareTVOS v0.7.0 (Settings + BriansStreamingMusic Visualizer)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
