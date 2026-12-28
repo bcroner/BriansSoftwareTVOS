@@ -534,7 +534,7 @@ void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaE
     FontRenderer::DrawText("VIDEO PIPELINE: " + media.HardwareBackend() +
                            "   |   UDP PACKETS SENT: " + std::to_string(audio.PacketsSent()),
                            118.0f, info_y + 14.0f, 1.9f, 0.72f, 0.85f, 0.96f, 0.95f);
-    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 1.3.0",
+    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 1.3.1",
                            118.0f, info_y + 42.0f, 1.8f, 0.58f, 0.70f, 0.82f, 0.90f);
 }
 
@@ -704,7 +704,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (active_screen_ == ActiveScreen::FreeSpeechGuide) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.1", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderFreeSpeechGuide(comp, media, audio, sw, sh);
@@ -714,7 +714,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (active_screen_ == ActiveScreen::Settings) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.1", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderSettingsScreen(comp, media, audio, sw, sh);
@@ -731,7 +731,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (active_screen_ == ActiveScreen::GameLauncher) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.1", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderGameLauncher(comp, sw, sh);
@@ -740,7 +740,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
         return;
     }
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0  (M: CONTROL CENTER)", 64.0f, 22.0f, 2.4f, 0.65f, 0.72f, 0.85f, 0.90f);
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.1  (M: CONTROL CENTER)", 64.0f, 22.0f, 2.4f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);
