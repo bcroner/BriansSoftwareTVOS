@@ -51,6 +51,35 @@ void SpatialAudio::StartSpeakerSweep() {
     std::cout << "[SpatialAudio] Starting 14-channel 9.1.4 speaker sweep test tone...\n";
 }
 
+void SpatialAudio::SendZoneControl(std::string_view target_zone, uint8_t command, float value) {
+    int sock = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock < 0) return;
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(target_port_);
+    ::inet_pton(AF_INET, target_host_.c_str(), &addr.sin_addr);
+
+    if (IsMulticastIpv4(addr.sin_addr)) {
+        unsigned char ttl = 4;
+        unsigned char loop = 1;
+        ::setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+        ::setsockopt(sock, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
+    }
+
+    ZoneControlPacket pkt{};
+    pkt.command = command;
+    pkt.value = value;
+    size_t copy_len = std::min(target_zone.size(), sizeof(pkt.target_zone) - 1);
+    std::memcpy(pkt.target_zone, target_zone.data(), copy_len);
+    pkt.target_zone[copy_len] = '\0';
+
+    ::sendto(sock, &pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+    ::close(sock);
+    std::cout << "[SpatialAudio] Sent zone control cmd=" << static_cast<int>(command)
+              << " val=" << value << " -> " << pkt.target_zone << "\n";
+}
+
 void SpatialAudio::SetVolume(float vol) {
     volume_.store(std::clamp(vol, 0.0f, 1.0f));
 }

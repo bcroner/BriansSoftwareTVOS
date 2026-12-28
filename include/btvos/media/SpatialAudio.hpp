@@ -28,10 +28,24 @@ struct UdpPcmPacketHeader {
     uint64_t sequence{0};
     uint64_t timestamp_us{0};
 };
+
+struct ZoneControlPacket {
+    uint32_t magic{0x42575A43};
+    uint16_t version{1};
+    uint8_t command{0};
+    uint8_t flags{0};
+    float value{0.0f};
+    char target_zone[32]{};
+};
 #pragma pack(pop)
 
 class SpatialAudio {
 public:
+    static constexpr uint32_t kZoneControlMagic = 0x42575A43;
+    static constexpr uint8_t kCmdToggleMute = 1;
+    static constexpr uint8_t kCmdDeltaGain = 2;
+    static constexpr uint8_t kCmdResetZone = 3;
+
     static constexpr size_t kNumChannels = 14;
     static constexpr std::array<std::string_view, kNumChannels> kChannelLabels = {
         "L", "R", "C", "LFE", "LS", "RS", "LRS", "RRS", "LTF", "RTF", "LTR", "RTR", "LW", "RW"
@@ -44,6 +58,7 @@ public:
     void BindWirelessSurroundTarget(const std::string& endpoint, const std::string& host = "127.0.0.1", uint16_t port = 9140);
     void SetActivePlayback(bool active);
     void StartSpeakerSweep();
+    void SendZoneControl(std::string_view target_zone, uint8_t command, float value = 0.0f);
     void SetVolume(float vol);
     void AdjustVolume(float delta);
     void SetOutputIndex(size_t idx);

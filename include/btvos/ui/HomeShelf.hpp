@@ -70,6 +70,7 @@ private:
     ActiveScreen active_screen_{ActiveScreen::Home};
     bool control_center_open_{false};
     size_t control_center_row_{0};
+    size_t selected_zone_idx_{0};
     std::string network_status_{"CHECKING..."};
 
     float audio_overlay_timer_{0.0f};

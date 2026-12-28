@@ -34,6 +34,7 @@
 namespace {
 
 constexpr uint32_t kPacketMagic = 0x42575353;
+constexpr uint32_t kZoneControlMagic = 0x42575A43;
 constexpr size_t kNumChannels = 14;
 constexpr uint32_t kSampleRate = 48000;
 constexpr std::array<std::string_view, kNumChannels> kLabels = {
@@ -49,6 +50,15 @@ struct UdpPcmPacketHeader {
     uint32_t frames_per_packet;
     uint64_t sequence;
     uint64_t timestamp_us;
+};
+
+struct ZoneControlPacket {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t command;
+    uint8_t flags;
+    float value;
+    char target_zone[32];
 };
 #pragma pack(pop)
 
@@ -381,6 +391,32 @@ int main(int argc, char** argv) {
         socklen_t src_len = sizeof(src_addr);
         ssize_t bytes = ::recvfrom(sock, rx_buf.data(), rx_buf.size(), 0,
                                    reinterpret_cast<sockaddr*>(&src_addr), &src_len);
+
+        if (bytes >= static_cast<ssize_t>(sizeof(ZoneControlPacket))) {
+            uint32_t magic = 0;
+            std::memcpy(&magic, rx_buf.data(), sizeof(magic));
+            if (magic == kZoneControlMagic) {
+                ZoneControlPacket ctrl{};
+                std::memcpy(&ctrl, rx_buf.data(), sizeof(ctrl));
+                ctrl.target_zone[sizeof(ctrl.target_zone) - 1] = '\0';
+                std::string target = SanitizeZoneId(ctrl.target_zone);
+                std::string local = SanitizeZoneId(room_name);
+                if (target == "all" || target == local) {
+                    if (ctrl.command == 1) dsp.muted.store(!dsp.muted.load());
+                    else if (ctrl.command == 2) AdjustAtomicFloat(dsp.zone_gain, ctrl.value, 0.0f, 2.0f);
+                    else if (ctrl.command == 3) {
+                        dsp.zone_gain.store(1.0f);
+                        dsp.muted.store(false);
+                        dsp.trim_l.store(1.0f);
+                        dsp.trim_r.store(1.0f);
+                        dsp.trim_c.store(1.0f);
+                        dsp.trim_lfe.store(1.0f);
+                    }
+                    SaveZoneConfig(room_name, dsp);
+                }
+                continue;
+            }
+        }
 
         if (bytes >= static_cast<ssize_t>(sizeof(UdpPcmPacketHeader))) {
             UdpPcmPacketHeader hdr{};
