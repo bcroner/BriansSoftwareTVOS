@@ -63,6 +63,30 @@ std::string DetectNetworkLink() {
     return result;
 }
 
+std::vector<std::string> BuildZoneTargetList(const media::SpatialAudio& audio,
+                                             std::vector<std::string>* out_display_labels = nullptr) {
+    std::vector<std::string> ids = {"ALL"};
+    if (out_display_labels) out_display_labels->push_back("ALL ZONES");
+
+    auto live = audio.GetDiscoveredZones();
+    if (!live.empty()) {
+        for (const auto& z : live) {
+            ids.push_back(z.name);
+            if (out_display_labels) {
+                int pct = static_cast<int>(std::round(z.gain * 100.0f));
+                std::string status = z.muted ? "MUTED" : (std::to_string(pct) + "%");
+                out_display_labels->push_back(z.name + " [" + status + "]");
+            }
+        }
+    } else {
+        for (const char* fallback : {"LIVINGROOM", "PATIO", "BEDROOM"}) {
+            ids.emplace_back(fallback);
+            if (out_display_labels) out_display_labels->emplace_back(fallback);
+        }
+    }
+    return ids;
+}
+
 std::string FormattedLocalClock() {
     auto now = std::chrono::system_clock::now();
     std::time_t tt = std::chrono::system_clock::to_time_t(now);
@@ -156,7 +180,7 @@ bool HomeShelf::HandleControlCenterInput(core::NavDirection dir, media::SpatialA
         return true;
     }
 
-    constexpr std::array<const char*, 4> kZoneTargets = {"ALL", "LIVINGROOM", "PATIO", "BEDROOM"};
+    auto zone_ids = BuildZoneTargetList(audio);
     constexpr size_t kMenuItems = 8;
 
     if (dir == core::NavDirection::Up) {
@@ -165,13 +189,13 @@ bool HomeShelf::HandleControlCenterInput(core::NavDirection dir, media::SpatialA
         control_center_row_ = (control_center_row_ + 1) % kMenuItems;
     } else if (dir == core::NavDirection::Left || dir == core::NavDirection::Right || dir == core::NavDirection::Select) {
         int step = (dir == core::NavDirection::Left) ? -1 : 1;
-        const char* zone = kZoneTargets[selected_zone_idx_ % kZoneTargets.size()];
+        std::string zone = zone_ids[selected_zone_idx_ % zone_ids.size()];
 
         if (control_center_row_ == 0) {
             audio.CycleOutputDevice();
             PersistConfig(audio);
         } else if (control_center_row_ == 1) {
-            selected_zone_idx_ = (selected_zone_idx_ + kZoneTargets.size() + step) % kZoneTargets.size();
+            selected_zone_idx_ = (selected_zone_idx_ + zone_ids.size() + step) % zone_ids.size();
         } else if (control_center_row_ == 2) {
             audio.SendZoneControl(zone, media::SpatialAudio::kCmdToggleMute, 0.0f);
         } else if (control_center_row_ == 3) {
@@ -382,12 +406,14 @@ void HomeShelf::RenderControlCenter(core::Compositor& comp, const media::Spatial
         ? ("TESTING CH: " + std::string(media::SpatialAudio::kChannelLabels[sweep_ch]))
         : "9.1.4 SPEAKER SWEEP TEST";
 
-    constexpr std::array<const char*, 4> kZoneTargets = {"ALL", "LIVINGROOM", "PATIO", "BEDROOM"};
-    std::string zone_label = kZoneTargets[selected_zone_idx_ % kZoneTargets.size()];
+    std::vector<std::string> zone_labels;
+    BuildZoneTargetList(audio, &zone_labels);
+    std::string zone_label = zone_labels[selected_zone_idx_ % zone_labels.size()];
+    size_t live_count = audio.GetDiscoveredZones().size();
 
     const std::array<std::string, 8> items = {{
         "AUDIO: " + audio.ActiveOutput().label,
-        "REMOTE ZONE: < " + zone_label + " >",
+        "ZONE (" + std::to_string(live_count) + " LIVE): < " + zone_label + " >",
         "REMOTE ZONE: TOGGLE MUTE",
         "REMOTE ZONE GAIN: < -10% / +10% >",
         sweep_label,
@@ -508,7 +534,7 @@ void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaE
     FontRenderer::DrawText("VIDEO PIPELINE: " + media.HardwareBackend() +
                            "   |   UDP PACKETS SENT: " + std::to_string(audio.PacketsSent()),
                            118.0f, info_y + 14.0f, 1.9f, 0.72f, 0.85f, 0.96f, 0.95f);
-    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 1.2.0",
+    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 1.3.0",
                            118.0f, info_y + 42.0f, 1.8f, 0.58f, 0.70f, 0.82f, 0.90f);
 }
 
@@ -678,7 +704,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (active_screen_ == ActiveScreen::FreeSpeechGuide) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.2.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderFreeSpeechGuide(comp, media, audio, sw, sh);
@@ -688,7 +714,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (active_screen_ == ActiveScreen::Settings) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.2.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderSettingsScreen(comp, media, audio, sw, sh);
@@ -705,7 +731,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     }
 
     if (active_screen_ == ActiveScreen::GameLauncher) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.2.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderGameLauncher(comp, sw, sh);
@@ -714,7 +740,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
         return;
     }
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.2.0  (M: CONTROL CENTER)", 64.0f, 22.0f, 2.4f, 0.65f, 0.72f, 0.85f, 0.90f);
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 1.3.0  (M: CONTROL CENTER)", 64.0f, 22.0f, 2.4f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);

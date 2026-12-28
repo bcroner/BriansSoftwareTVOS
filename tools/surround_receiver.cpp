@@ -35,6 +35,7 @@ namespace {
 
 constexpr uint32_t kPacketMagic = 0x42575353;
 constexpr uint32_t kZoneControlMagic = 0x42575A43;
+constexpr uint32_t kZoneHeartbeatMagic = 0x42575A44;
 constexpr size_t kNumChannels = 14;
 constexpr uint32_t kSampleRate = 48000;
 constexpr std::array<std::string_view, kNumChannels> kLabels = {
@@ -60,7 +61,39 @@ struct ZoneControlPacket {
     float value;
     char target_zone[32];
 };
+
+struct ZoneHeartbeatPacket {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t muted;
+    uint8_t channels;
+    float zone_gain;
+    uint16_t rx_port;
+    char zone_name[32];
+};
 #pragma pack(pop)
+
+void SendZoneHeartbeat(int sock, const std::string& mcast_group, uint16_t rx_port,
+                       std::string_view room_name, const ZoneDspState& dsp) {
+    ZoneHeartbeatPacket hb{};
+    hb.magic = kZoneHeartbeatMagic;
+    hb.version = 1;
+    hb.muted = dsp.muted.load() ? 1 : 0;
+    hb.channels = static_cast<uint8_t>(kNumChannels);
+    hb.zone_gain = dsp.zone_gain.load();
+    hb.rx_port = rx_port;
+    size_t n = std::min(room_name.size(), sizeof(hb.zone_name) - 1);
+    std::memcpy(hb.zone_name, room_name.data(), n);
+    hb.zone_name[n] = '\0';
+
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(static_cast<uint16_t>(rx_port + 1));
+    if (::inet_pton(AF_INET, mcast_group.c_str(), &dst.sin_addr) != 1) {
+        ::inet_pton(AF_INET, "127.0.0.1", &dst.sin_addr);
+    }
+    ::sendto(sock, &hb, sizeof(hb), 0, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+}
 
 std::atomic<bool> g_running{true};
 
@@ -383,6 +416,7 @@ int main(int argc, char** argv) {
     std::array<float, kNumChannels> peak_levels{};
     uint64_t packets_rx = 0;
     auto last_print = std::chrono::steady_clock::now();
+    auto last_hb = last_print - std::chrono::seconds(2);
 
     while (g_running.load()) {
         PollZoneControls(room_name, dsp);
@@ -447,6 +481,10 @@ int main(int argc, char** argv) {
         }
 
         auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_hb).count() >= 1000) {
+            last_hb = now;
+            SendZoneHeartbeat(sock, mcast_group, port, room_name, dsp);
+        }
         if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_print).count() >= 250) {
             last_print = now;
             int vol_pct = static_cast<int>(std::round(dsp.zone_gain.load() * 100.0f));

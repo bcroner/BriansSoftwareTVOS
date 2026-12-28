@@ -2,11 +2,13 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace btvos::media {
 
@@ -37,11 +39,30 @@ struct ZoneControlPacket {
     float value{0.0f};
     char target_zone[32]{};
 };
+
+struct ZoneHeartbeatPacket {
+    uint32_t magic{0x42575A44};
+    uint16_t version{1};
+    uint8_t muted{0};
+    uint8_t channels{14};
+    float zone_gain{1.0f};
+    uint16_t rx_port{9140};
+    char zone_name[32]{};
+};
 #pragma pack(pop)
+
+struct DiscoveredZone {
+    std::string name;
+    std::string ip;
+    float gain{1.0f};
+    bool muted{false};
+    std::chrono::steady_clock::time_point last_seen;
+};
 
 class SpatialAudio {
 public:
     static constexpr uint32_t kZoneControlMagic = 0x42575A43;
+    static constexpr uint32_t kZoneHeartbeatMagic = 0x42575A44;
     static constexpr uint8_t kCmdToggleMute = 1;
     static constexpr uint8_t kCmdDeltaGain = 2;
     static constexpr uint8_t kCmdResetZone = 3;
@@ -75,9 +96,11 @@ public:
     bool IsMulticast() const { return is_multicast_.load(); }
     uint64_t PacketsSent() const { return packets_sent_.load(); }
     std::array<float, kNumChannels> GetChannelLevels() const;
+    std::vector<DiscoveredZone> GetDiscoveredZones() const;
 
 private:
     void StreamLoop();
+    void DiscoveryLoop();
 
     std::array<AudioOutputDevice, 3> outputs_;
     std::atomic<size_t> active_output_idx_{0};
@@ -96,9 +119,13 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<uint64_t> packets_sent_{0};
     std::thread stream_thread_;
+    std::thread discovery_thread_;
 
     mutable std::mutex levels_mutex_;
     std::array<float, kNumChannels> levels_{};
+
+    mutable std::mutex zones_mutex_;
+    std::vector<DiscoveredZone> discovered_zones_;
 };
 
 } // namespace btvos::media

@@ -2,6 +2,7 @@
 #include "btvos/media/SpatialAudio.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -22,6 +23,16 @@ bool IsMulticastIpv4(const in_addr& addr) {
 uint64_t NowMicros() {
     auto now = std::chrono::steady_clock::now().time_since_epoch();
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+}
+
+std::string UpperTrimmed(std::string_view raw) {
+    std::string out;
+    for (unsigned char c : raw) {
+        if (std::isalnum(c) || c == '-' || c == '_') {
+            out.push_back(static_cast<char>(std::toupper(c)));
+        }
+    }
+    return out.empty() ? "ZONE" : out;
 }
 
 } // namespace
@@ -115,6 +126,7 @@ void SpatialAudio::BindWirelessSurroundTarget(const std::string& endpoint, const
     std::cout << "[SpatialAudio] Bound 9.1.4 UDP/PCM streamer to " << wireless_endpoint_
               << " (" << target_host_ << ":" << target_port_ << ")\n";
     stream_thread_ = std::thread(&SpatialAudio::StreamLoop, this);
+    discovery_thread_ = std::thread(&SpatialAudio::DiscoveryLoop, this);
 }
 
 void SpatialAudio::Stop() {
@@ -123,11 +135,98 @@ void SpatialAudio::Stop() {
     if (stream_thread_.joinable()) {
         stream_thread_.join();
     }
+    if (discovery_thread_.joinable()) {
+        discovery_thread_.join();
+    }
 }
 
 std::array<float, SpatialAudio::kNumChannels> SpatialAudio::GetChannelLevels() const {
     std::lock_guard<std::mutex> lock(levels_mutex_);
     return levels_;
+}
+
+std::vector<DiscoveredZone> SpatialAudio::GetDiscoveredZones() const {
+    std::lock_guard<std::mutex> lock(zones_mutex_);
+    return discovered_zones_;
+}
+
+void SpatialAudio::DiscoveryLoop() {
+    int sock = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock < 0) return;
+
+    int reuse = 1;
+    ::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#ifdef SO_REUSEPORT
+    ::setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
+#endif
+
+    uint16_t beacon_port = static_cast<uint16_t>(target_port_ + 1);
+    sockaddr_in bind_addr{};
+    bind_addr.sin_family = AF_INET;
+    bind_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    bind_addr.sin_port = htons(beacon_port);
+
+    if (::bind(sock, reinterpret_cast<const sockaddr*>(&bind_addr), sizeof(bind_addr)) < 0) {
+        ::close(sock);
+        return;
+    }
+
+    in_addr group_addr{};
+    if (::inet_pton(AF_INET, "239.255.9.14", &group_addr) == 1) {
+        ip_mreq mreq{};
+        mreq.imr_multiaddr = group_addr;
+        mreq.imr_interface.s_addr = htonl(INADDR_ANY);
+        ::setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
+    }
+
+    timeval tv{};
+    tv.tv_sec = 0;
+    tv.tv_usec = 250000;
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    while (!stop_requested_.load()) {
+        ZoneHeartbeatPacket hb{};
+        sockaddr_in src_addr{};
+        socklen_t src_len = sizeof(src_addr);
+        ssize_t n = ::recvfrom(sock, &hb, sizeof(hb), 0,
+                               reinterpret_cast<sockaddr*>(&src_addr), &src_len);
+
+        auto now = std::chrono::steady_clock::now();
+        if (n >= static_cast<ssize_t>(sizeof(ZoneHeartbeatPacket)) && hb.magic == kZoneHeartbeatMagic) {
+            hb.zone_name[sizeof(hb.zone_name) - 1] = '\0';
+            std::string zname = UpperTrimmed(hb.zone_name);
+            char ip_buf[INET_ADDRSTRLEN]{};
+            ::inet_ntop(AF_INET, &src_addr.sin_addr, ip_buf, sizeof(ip_buf));
+
+            std::lock_guard<std::mutex> lock(zones_mutex_);
+            bool updated = false;
+            for (auto& z : discovered_zones_) {
+                if (z.name == zname && z.ip == ip_buf) {
+                    z.gain = hb.zone_gain;
+                    z.muted = (hb.muted != 0);
+                    z.last_seen = now;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                discovered_zones_.push_back({zname, ip_buf, hb.zone_gain, hb.muted != 0, now});
+                std::cout << "[SpatialAudio] Discovered live surround zone: " << zname << " (" << ip_buf << ")\n";
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(zones_mutex_);
+            discovered_zones_.erase(
+                std::remove_if(discovered_zones_.begin(), discovered_zones_.end(),
+                               [&](const DiscoveredZone& z) {
+                                   return std::chrono::duration_cast<std::chrono::seconds>(now - z.last_seen).count() > 5;
+                               }),
+                discovered_zones_.end());
+        }
+    }
+
+    ::close(sock);
 }
 
 void SpatialAudio::StreamLoop() {
