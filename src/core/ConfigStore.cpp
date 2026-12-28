@@ -32,6 +32,7 @@ TvSettings ConfigStore::Load() {
             if (key == "resolution_idx") cfg.resolution_idx = static_cast<size_t>(std::stoul(val)) % 3;
             else if (key == "audio_output_idx") cfg.audio_output_idx = static_cast<size_t>(std::stoul(val)) % 3;
             else if (key == "surround_host_idx") cfg.surround_host_idx = static_cast<size_t>(std::stoul(val)) % 3;
+            else if (key == "aerial_timeout_idx") cfg.aerial_timeout_idx = static_cast<size_t>(std::stoul(val)) % 4;
             else if (key == "udp_port") cfg.udp_port = static_cast<uint16_t>(std::stoul(val));
             else if (key == "volume") cfg.volume = std::clamp(std::stof(val), 0.0f, 1.0f);
         } catch (...) {
@@ -47,6 +48,7 @@ bool ConfigStore::Save(const TvSettings& cfg) {
     out << "resolution_idx=" << cfg.resolution_idx << "\n";
     out << "audio_output_idx=" << cfg.audio_output_idx << "\n";
     out << "surround_host_idx=" << cfg.surround_host_idx << "\n";
+    out << "aerial_timeout_idx=" << cfg.aerial_timeout_idx << "\n";
     out << "udp_port=" << cfg.udp_port << "\n";
     out << "volume=" << cfg.volume << "\n";
     return true;

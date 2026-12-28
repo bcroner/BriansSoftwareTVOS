@@ -25,6 +25,12 @@ void DispatchAction(btvos::core::InputAction action,
                     btvos::media::SpatialAudio& spatial_audio,
                     btvos::ui::HomeShelf& home_shelf,
                     bool& running) {
+    if (action == btvos::core::InputAction::None) return;
+
+    if (home_shelf.NotifyUserActivity()) {
+        return;
+    }
+
     switch (action) {
         case btvos::core::InputAction::Quit:
             if (home_shelf.CloseModalScreen()) return;
@@ -132,7 +138,7 @@ int main(int argc, char** argv) {
         }
 
         focus_grid.Update(dt);
-        home_shelf.Update(dt);
+        home_shelf.Update(dt, media_engine.IsFullscreen() && media_engine.IsPlaying());
         if (media_engine.AcquireLatestFrame(upload_rgba, upload_w, upload_h)) {
             compositor.UploadVideoFrame(upload_rgba.data(), upload_w, upload_h);
         }
@@ -153,7 +159,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.8.0 (Game Launcher + Persistent Config)",
+        "BriansSoftwareTVOS v0.9.0 (Aerial 4K Telemetry Screensaver)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
@@ -173,7 +179,7 @@ int main(int argc, char** argv) {
         }
 
         focus_grid.Update(dt);
-        home_shelf.Update(dt);
+        home_shelf.Update(dt, media_engine.IsFullscreen() && media_engine.IsPlaying());
         if (media_engine.AcquireLatestFrame(upload_rgba, upload_w, upload_h)) {
             compositor.UploadVideoFrame(upload_rgba.data(), upload_w, upload_h);
         }

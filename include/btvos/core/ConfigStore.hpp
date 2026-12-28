@@ -10,6 +10,7 @@ struct TvSettings {
     size_t resolution_idx{0};
     size_t audio_output_idx{0};
     size_t surround_host_idx{0};
+    size_t aerial_timeout_idx{1};
     uint16_t udp_port{9140};
     float volume{0.75f};
 };
