@@ -3,12 +3,16 @@
 #include <array>
 #include <arpa/inet.h>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -62,6 +66,63 @@ struct ZoneDspState {
     std::atomic<float> trim_c{1.0f};
     std::atomic<float> trim_lfe{1.0f};
 };
+
+std::string SanitizeZoneId(std::string_view raw) {
+    std::string clean;
+    clean.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch)) {
+            clean.push_back(static_cast<char>(std::tolower(ch)));
+        } else if (ch == '-' || ch == '_' || ch == ' ') {
+            clean.push_back('_');
+        }
+    }
+    return clean.empty() ? "default" : clean;
+}
+
+std::string ZoneConfigPath(std::string_view room_name) {
+    const char* home = std::getenv("HOME");
+    std::filesystem::path dir = home ? std::filesystem::path(home) / ".config" / "btvos"
+                                     : std::filesystem::path("/tmp/btvos");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return (dir / ("zone_" + SanitizeZoneId(room_name) + ".conf")).string();
+}
+
+void LoadZoneConfig(std::string_view room_name, ZoneDspState& dsp) {
+    std::string path = ZoneConfigPath(room_name);
+    std::ifstream in(path);
+    if (!in.is_open()) return;
+
+    std::string line;
+    while (std::getline(in, line)) {
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        std::string val = line.substr(eq + 1);
+        try {
+            if (key == "zone_gain") dsp.zone_gain.store(std::clamp(std::stof(val), 0.0f, 2.0f));
+            else if (key == "muted") dsp.muted.store(std::stoi(val) != 0);
+            else if (key == "trim_l") dsp.trim_l.store(std::clamp(std::stof(val), 0.0f, 2.0f));
+            else if (key == "trim_r") dsp.trim_r.store(std::clamp(std::stof(val), 0.0f, 2.0f));
+            else if (key == "trim_c") dsp.trim_c.store(std::clamp(std::stof(val), 0.0f, 2.0f));
+            else if (key == "trim_lfe") dsp.trim_lfe.store(std::clamp(std::stof(val), 0.0f, 2.0f));
+        } catch (...) {
+        }
+    }
+    std::cout << "[" << room_name << "] Loaded zone profile from " << path << "\n";
+}
+
+void SaveZoneConfig(std::string_view room_name, const ZoneDspState& dsp) {
+    std::ofstream out(ZoneConfigPath(room_name), std::ios::trunc);
+    if (!out.is_open()) return;
+    out << "zone_gain=" << dsp.zone_gain.load() << "\n";
+    out << "muted=" << (dsp.muted.load() ? 1 : 0) << "\n";
+    out << "trim_l=" << dsp.trim_l.load() << "\n";
+    out << "trim_r=" << dsp.trim_r.load() << "\n";
+    out << "trim_c=" << dsp.trim_c.load() << "\n";
+    out << "trim_lfe=" << dsp.trim_lfe.load() << "\n";
+}
 
 class TerminalRawGuard {
 public:
@@ -160,26 +221,27 @@ void AdjustAtomicFloat(std::atomic<float>& target, float delta, float lo, float 
     target.store(next);
 }
 
-void PollZoneControls(ZoneDspState& dsp) {
+void PollZoneControls(std::string_view room_name, ZoneDspState& dsp) {
     char ch = 0;
+    bool changed = false;
     while (::read(STDIN_FILENO, &ch, 1) == 1) {
         switch (ch) {
             case 'q':
             case 'Q': g_running.store(false); break;
             case 'm':
-            case 'M': dsp.muted.store(!dsp.muted.load()); break;
+            case 'M': dsp.muted.store(!dsp.muted.load()); changed = true; break;
             case '-':
-            case '_': AdjustAtomicFloat(dsp.zone_gain, -0.05f, 0.0f, 2.0f); break;
+            case '_': AdjustAtomicFloat(dsp.zone_gain, -0.05f, 0.0f, 2.0f); changed = true; break;
             case '=':
-            case '+': AdjustAtomicFloat(dsp.zone_gain, 0.05f, 0.0f, 2.0f); break;
-            case '1': AdjustAtomicFloat(dsp.trim_l, -0.10f, 0.0f, 2.0f); break;
-            case '2': AdjustAtomicFloat(dsp.trim_l, 0.10f, 0.0f, 2.0f); break;
-            case '3': AdjustAtomicFloat(dsp.trim_r, -0.10f, 0.0f, 2.0f); break;
-            case '4': AdjustAtomicFloat(dsp.trim_r, 0.10f, 0.0f, 2.0f); break;
-            case '5': AdjustAtomicFloat(dsp.trim_c, -0.10f, 0.0f, 2.0f); break;
-            case '6': AdjustAtomicFloat(dsp.trim_c, 0.10f, 0.0f, 2.0f); break;
-            case '7': AdjustAtomicFloat(dsp.trim_lfe, -0.10f, 0.0f, 2.0f); break;
-            case '8': AdjustAtomicFloat(dsp.trim_lfe, 0.10f, 0.0f, 2.0f); break;
+            case '+': AdjustAtomicFloat(dsp.zone_gain, 0.05f, 0.0f, 2.0f); changed = true; break;
+            case '1': AdjustAtomicFloat(dsp.trim_l, -0.10f, 0.0f, 2.0f); changed = true; break;
+            case '2': AdjustAtomicFloat(dsp.trim_l, 0.10f, 0.0f, 2.0f); changed = true; break;
+            case '3': AdjustAtomicFloat(dsp.trim_r, -0.10f, 0.0f, 2.0f); changed = true; break;
+            case '4': AdjustAtomicFloat(dsp.trim_r, 0.10f, 0.0f, 2.0f); changed = true; break;
+            case '5': AdjustAtomicFloat(dsp.trim_c, -0.10f, 0.0f, 2.0f); changed = true; break;
+            case '6': AdjustAtomicFloat(dsp.trim_c, 0.10f, 0.0f, 2.0f); changed = true; break;
+            case '7': AdjustAtomicFloat(dsp.trim_lfe, -0.10f, 0.0f, 2.0f); changed = true; break;
+            case '8': AdjustAtomicFloat(dsp.trim_lfe, 0.10f, 0.0f, 2.0f); changed = true; break;
             case '0':
                 dsp.zone_gain.store(1.0f);
                 dsp.muted.store(false);
@@ -187,9 +249,13 @@ void PollZoneControls(ZoneDspState& dsp) {
                 dsp.trim_r.store(1.0f);
                 dsp.trim_c.store(1.0f);
                 dsp.trim_lfe.store(1.0f);
+                changed = true;
                 break;
             default: break;
         }
+    }
+    if (changed) {
+        SaveZoneConfig(room_name, dsp);
     }
 }
 
@@ -209,7 +275,11 @@ int main(int argc, char** argv) {
     std::string room_name = (argc > 3) ? argv[3] : "Zone-1";
 
     ZoneDspState dsp{};
-    if (argc > 4) dsp.zone_gain.store(std::clamp(std::stof(argv[4]), 0.0f, 2.0f));
+    LoadZoneConfig(room_name, dsp);
+    if (argc > 4) {
+        dsp.zone_gain.store(std::clamp(std::stof(argv[4]), 0.0f, 2.0f));
+        SaveZoneConfig(room_name, dsp);
+    }
 
     std::signal(SIGINT, HandleSigInt);
     std::signal(SIGTERM, HandleSigInt);
@@ -296,6 +366,7 @@ int main(int argc, char** argv) {
     std::cout << "[" << room_name << "] Listening on UDP :" << port << " | Backend: ALSA (48000 Hz)\n";
 #endif
 
+    std::cout << "Saved to: " << ZoneConfigPath(room_name) << "\n";
     std::cout << "Controls: [-/+] Zone Vol | [M] Mute | [1/2] L | [3/4] R | [5/6] C | [7/8] LFE | [0] Reset | [Q] Quit\n";
 
     std::vector<uint8_t> rx_buf(65536);
@@ -304,7 +375,7 @@ int main(int argc, char** argv) {
     auto last_print = std::chrono::steady_clock::now();
 
     while (g_running.load()) {
-        PollZoneControls(dsp);
+        PollZoneControls(room_name, dsp);
 
         sockaddr_in src_addr{};
         socklen_t src_len = sizeof(src_addr);
@@ -359,7 +430,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::cout << "\n[" << room_name << "] Shutting down.\n";
+    SaveZoneConfig(room_name, dsp);
+    std::cout << "\n[" << room_name << "] Settings saved. Shutting down.\n";
 #ifndef BTVOS_DRM_BACKEND
     SDL_CloseAudioDevice(dev);
     SDL_Quit();
