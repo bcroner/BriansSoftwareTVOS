@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(BriansSoftwareTVOS VERSION 0.3.0 LANGUAGES CXX)
+project(BriansSoftwareTVOS VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(BTVOS_TARGET_DRM "Build directly against Linux DRM/KMS/GBM" OFF)
+option(BTVOS_TARGET_DRM "Build directly against Linux DRM/KMS/GBM without X11/Wayland" OFF)
 
 find_package(OpenGL REQUIRED)
 find_package(PkgConfig QUIET)
@@ -13,21 +13,24 @@ if(PkgConfig_FOUND)
     pkg_check_modules(FFMPEG QUIET libavformat libavcodec libavutil libswscale)
 endif()
 
-if(NOT BTVOS_TARGET_DRM)
-    find_package(SDL2 REQUIRED)
-endif()
-
-add_executable(btvos_shell
+set(BTVOS_SOURCES
     src/main.cpp
     src/core/Compositor.cpp
     src/core/FocusGrid.cpp
-    src/core/InputRouter.cpp
     src/media/MediaEngine.cpp
     src/media/SpatialAudio.cpp
     src/ui/FontRenderer.cpp
     src/ui/HomeShelf.cpp
 )
 
+if(BTVOS_TARGET_DRM)
+    list(APPEND BTVOS_SOURCES src/core/DrmBackend.cpp)
+else()
+    find_package(SDL2 REQUIRED)
+    list(APPEND BTVOS_SOURCES src/core/InputRouter.cpp)
+endif()
+
+add_executable(btvos_shell ${BTVOS_SOURCES})
 target_include_directories(btvos_shell PRIVATE include)
 
 if(FFMPEG_FOUND)
@@ -38,8 +41,11 @@ if(FFMPEG_FOUND)
 endif()
 
 if(BTVOS_TARGET_DRM)
+    pkg_check_modules(DRM REQUIRED libdrm gbm egl)
     target_compile_definitions(btvos_shell PRIVATE BTVOS_DRM_BACKEND=1)
-    target_link_libraries(btvos_shell PRIVATE drm gbm EGL GLESv2 pthread)
+    target_include_directories(btvos_shell PRIVATE ${DRM_INCLUDE_DIRS})
+    target_link_directories(btvos_shell PRIVATE ${DRM_LIBRARY_DIRS})
+    target_link_libraries(btvos_shell PRIVATE ${DRM_LIBRARIES} OpenGL::GL pthread)
 else()
     target_include_directories(btvos_shell PRIVATE ${SDL2_INCLUDE_DIRS})
     target_link_libraries(btvos_shell PRIVATE ${SDL2_LIBRARIES} OpenGL::GL pthread)

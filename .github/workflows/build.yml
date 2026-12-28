@@ -13,21 +13,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: brew install sdl2 cmake ninja
+        run: brew install sdl2 ffmpeg pkg-config cmake ninja
       - name: Configure & Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
 
-  build-linux:
+  build-linux-sdl2:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev libgl1-mesa-dev cmake ninja-build
+          sudo apt-get install -y libsdl2-dev libgl1-mesa-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config cmake ninja-build
       - name: Configure & Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
+
+  build-linux-drm-kms:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install DRM/KMS & GBM/EGL dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdrm-dev libgbm-dev libegl-dev libgl1-mesa-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config cmake ninja-build
+      - name: Configure & Build Bare-Metal DRM Backend
+        run: |
+          cmake -S . -B build-drm -G Ninja -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON
+          cmake --build build-drm -j

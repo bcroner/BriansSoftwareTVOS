@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+
+#ifndef BTVOS_DRM_BACKEND
 #include <SDL.h>
 #include <vector>
+#endif
 
 namespace btvos::core {
 
@@ -21,6 +24,7 @@ enum class InputAction {
     Quit
 };
 
+#ifndef BTVOS_DRM_BACKEND
 class InputRouter {
 public:
     InputRouter();
@@ -38,5 +42,6 @@ private:
     bool stick_neutral_x_{true};
     bool stick_neutral_y_{true};
 };
+#endif
 
 } // namespace btvos::core
