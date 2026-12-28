@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include <SDL.h>
+#include <vector>
+
+namespace btvos::core {
+
+enum class InputAction {
+    None,
+    NavUp,
+    NavDown,
+    NavLeft,
+    NavRight,
+    Select,
+    Back,
+    PlayPause,
+    ToggleFullscreen,
+    VolumeUp,
+    VolumeDown,
+    CycleAudioOutput,
+    Quit
+};
+
+class InputRouter {
+public:
+    InputRouter();
+    ~InputRouter();
+
+    InputAction TranslateEvent(const SDL_Event& ev);
+
+private:
+    void OpenConnectedControllers();
+
+    std::vector<SDL_GameController*> controllers_;
+    bool touch_active_{false};
+    float touch_start_x_{0.0f};
+    float touch_start_y_{0.0f};
+    bool stick_neutral_x_{true};
+    bool stick_neutral_y_{true};
+};
+
+} // namespace btvos::core

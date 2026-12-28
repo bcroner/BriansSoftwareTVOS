@@ -12,6 +12,12 @@ namespace btvos::media {
 
 enum class ChannelLayout { Stereo_2_0, Surround_5_1, Atmos_9_1_4 };
 
+struct AudioOutputDevice {
+    std::string id;
+    std::string label;
+    ChannelLayout layout;
+};
+
 struct UdpPcmPacketHeader {
     uint32_t magic{0x42575353};
     uint16_t version{1};
@@ -28,14 +34,20 @@ public:
         "L", "R", "C", "LFE", "LS", "RS", "LRS", "RRS", "LTF", "RTF", "LTR", "RTR", "LW", "RW"
     };
 
-    SpatialAudio() = default;
+    SpatialAudio();
     ~SpatialAudio();
 
     void SetLayout(ChannelLayout layout);
     void BindWirelessSurroundTarget(const std::string& endpoint, const std::string& host = "127.0.0.1", uint16_t port = 9140);
     void SetActivePlayback(bool active);
+    void AdjustVolume(float delta);
+    void CycleOutputDevice();
     void Stop();
 
+    float Volume() const { return volume_.load(); }
+    size_t ActiveOutputIndex() const { return active_output_idx_.load(); }
+    const AudioOutputDevice& ActiveOutput() const;
+    const std::array<AudioOutputDevice, 3>& Outputs() const { return outputs_; }
     ChannelLayout CurrentLayout() const { return layout_; }
     bool IsStreaming() const { return streaming_.load(); }
     uint64_t PacketsSent() const { return packets_sent_.load(); }
@@ -43,6 +55,10 @@ public:
 
 private:
     void StreamLoop();
+
+    std::array<AudioOutputDevice, 3> outputs_;
+    std::atomic<size_t> active_output_idx_{0};
+    std::atomic<float> volume_{0.75f};
 
     ChannelLayout layout_{ChannelLayout::Atmos_9_1_4};
     std::string wireless_endpoint_{"btvos-surround://9.1.4-living-room"};

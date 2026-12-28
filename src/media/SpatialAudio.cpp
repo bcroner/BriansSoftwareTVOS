@@ -13,6 +13,13 @@
 
 namespace btvos::media {
 
+SpatialAudio::SpatialAudio()
+    : outputs_{{
+          {"btvos-surround://9.1.4-living-room", "BRIANS WIRELESS SURROUND 9.1.4", ChannelLayout::Atmos_9_1_4},
+          {"earc://hdmi-avr-5.1", "HDMI EARC RECEIVER 5.1", ChannelLayout::Surround_5_1},
+          {"internal://tv-speakers-2.0", "TV INTERNAL SPEAKERS 2.0", ChannelLayout::Stereo_2_0}
+      }} {}
+
 SpatialAudio::~SpatialAudio() {
     Stop();
 }
@@ -23,6 +30,23 @@ void SpatialAudio::SetLayout(ChannelLayout layout) {
 
 void SpatialAudio::SetActivePlayback(bool active) {
     active_playback_.store(active);
+}
+
+void SpatialAudio::AdjustVolume(float delta) {
+    float next = std::clamp(volume_.load() + delta, 0.0f, 1.0f);
+    volume_.store(next);
+}
+
+void SpatialAudio::CycleOutputDevice() {
+    size_t next = (active_output_idx_.load() + 1) % outputs_.size();
+    active_output_idx_.store(next);
+    layout_ = outputs_[next].layout;
+    wireless_endpoint_ = outputs_[next].id;
+    std::cout << "[SpatialAudio] Switched output to: " << outputs_[next].label << "\n";
+}
+
+const AudioOutputDevice& SpatialAudio::ActiveOutput() const {
+    return outputs_[active_output_idx_.load() % outputs_.size()];
 }
 
 void SpatialAudio::BindWirelessSurroundTarget(const std::string& endpoint, const std::string& host, uint16_t port) {
@@ -66,20 +90,23 @@ void SpatialAudio::StreamLoop() {
 
     while (!stop_requested_.load()) {
         bool playing = active_playback_.load();
+        float gain = volume_.load();
+        size_t active_channels = (layout_ == ChannelLayout::Stereo_2_0) ? 2 :
+                                 ((layout_ == ChannelLayout::Surround_5_1) ? 6 : kNumChannels);
         std::array<float, kNumChannels> frame_peaks{};
 
         for (uint32_t f = 0; f < kFrames; ++f) {
             phase += 0.025;
             for (size_t ch = 0; ch < kNumChannels; ++ch) {
                 float sample = 0.0f;
-                if (playing) {
+                if (playing && ch < active_channels) {
                     double ch_offset = static_cast<double>(ch) * 0.45;
                     double env = 0.55 + 0.45 * std::sin(phase * 0.17 + ch_offset);
                     double wave = std::sin(phase * (1.0 + 0.12 * ch) + ch_offset);
                     if (ch == 3) {
                         wave = std::sin(phase * 0.35) * 0.92;
                     }
-                    sample = static_cast<float>(wave * env * 0.85);
+                    sample = static_cast<float>(wave * env * 0.85 * gain);
                 }
                 pcm[f * kNumChannels + ch] = sample;
                 frame_peaks[ch] = std::max(frame_peaks[ch], std::abs(sample));

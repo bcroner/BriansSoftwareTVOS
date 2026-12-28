@@ -3,6 +3,7 @@
 #include "btvos/ui/FontRenderer.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -48,6 +49,16 @@ void HomeShelf::PopulateDefaults(core::FocusGrid& grid) {
     });
 }
 
+void HomeShelf::TriggerAudioOverlay(float duration_sec) {
+    audio_overlay_timer_ = duration_sec;
+}
+
+void HomeShelf::Update(float dt) {
+    if (audio_overlay_timer_ > 0.0f) {
+        audio_overlay_timer_ = std::max(0.0f, audio_overlay_timer_ - dt);
+    }
+}
+
 void HomeShelf::RenderSpatialVuMeters(core::Compositor& comp, const media::SpatialAudio& audio,
                                       float x, float y, float w, float h) {
     comp.DrawRect(x, y, w, h, 0.05f, 0.07f, 0.11f, 0.88f);
@@ -74,6 +85,43 @@ void HomeShelf::RenderSpatialVuMeters(core::Compositor& comp, const media::Spati
     }
 }
 
+void HomeShelf::RenderAudioOverlay(core::Compositor& comp, const media::SpatialAudio& audio,
+                                   float screen_w, float screen_h) {
+    if (audio_overlay_timer_ <= 0.0f) return;
+
+    float alpha = std::min(1.0f, audio_overlay_timer_ * 2.0f);
+    float box_w = 540.0f;
+    float box_h = 205.0f;
+    float bx = (screen_w - box_w) * 0.5f;
+    float by = (screen_h - box_h) * 0.5f;
+
+    comp.DrawRect(bx - 4.0f, by - 4.0f, box_w + 8.0f, box_h + 8.0f, 0.20f, 0.78f, 0.48f, 0.85f * alpha);
+    comp.DrawRect(bx, by, box_w, box_h, 0.05f, 0.07f, 0.12f, 0.95f * alpha);
+
+    int pct = static_cast<int>(std::round(audio.Volume() * 100.0f));
+    FontRenderer::DrawText("MASTER VOLUME: " + std::to_string(pct) + " PCT",
+                           bx + 24.0f, by + 20.0f, 2.5f, 1.0f, 1.0f, 1.0f, alpha);
+
+    float bar_w = box_w - 48.0f;
+    comp.DrawRect(bx + 24.0f, by + 50.0f, bar_w, 16.0f, 0.16f, 0.20f, 0.28f, alpha);
+    comp.DrawRect(bx + 24.0f, by + 50.0f, bar_w * audio.Volume(), 16.0f, 0.22f, 0.88f, 0.48f, alpha);
+
+    FontRenderer::DrawText("SPATIAL AUDIO OUTPUT (O / Y BUTTON):",
+                           bx + 24.0f, by + 84.0f, 1.8f, 0.65f, 0.78f, 0.92f, alpha);
+
+    const auto& outputs = audio.Outputs();
+    for (size_t i = 0; i < outputs.size(); ++i) {
+        float row_y = by + 110.0f + static_cast<float>(i) * 28.0f;
+        bool selected = (i == audio.ActiveOutputIndex());
+        if (selected) {
+            comp.DrawRect(bx + 20.0f, row_y - 4.0f, box_w - 40.0f, 24.0f, 0.16f, 0.45f, 0.32f, 0.90f * alpha);
+        }
+        std::string prefix = selected ? "> " : "  ";
+        FontRenderer::DrawText(prefix + outputs[i].label, bx + 28.0f, row_y, 2.0f,
+                               selected ? 0.35f : 0.78f, selected ? 1.0f : 0.82f, selected ? 0.62f : 0.88f, alpha);
+    }
+}
+
 void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
                        const media::MediaEngine& media, const media::SpatialAudio& audio,
                        int screen_w, int screen_h) {
@@ -86,12 +134,14 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
         std::string hud = std::string(media.IsPlaying() ? "PLAYING [" : "PAUSED [") +
                           media.HardwareBackend() + "]: " + media.ActiveUri();
         FontRenderer::DrawText(hud, 40.0f, sh - 68.0f, 2.2f, 0.90f, 0.96f, 1.0f, 0.95f);
-        FontRenderer::DrawText("F: PIP   SPACE: PAUSE   BACKSPACE: EXIT", 40.0f, sh - 34.0f, 1.8f, 0.65f, 0.75f, 0.88f, 0.90f);
+        FontRenderer::DrawText("F: PIP   SPACE: PAUSE   -/+: VOL   O: AUDIO OUT   BACKSPACE: EXIT",
+                               40.0f, sh - 34.0f, 1.7f, 0.65f, 0.75f, 0.88f, 0.90f);
         RenderSpatialVuMeters(comp, audio, sw - 430.0f, sh - 88.0f, 390.0f, 80.0f);
+        RenderAudioOverlay(comp, audio, sw, sh);
         return;
     }
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.4", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.5", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);
@@ -113,7 +163,8 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     if (current) {
         FontRenderer::DrawText(current->title, 96.0f, hero_y + 36.0f, 5.0f, 1.0f, 1.0f, 1.0f, 1.0f);
         FontRenderer::DrawText(current->subtitle, 96.0f, hero_y + 92.0f, 2.8f, 0.82f, 0.88f, 0.95f, 0.92f);
-        FontRenderer::DrawText("URI: " + current->action_uri, 96.0f, hero_y + hero_h - 42.0f, 2.2f, 0.70f, 0.95f, 0.78f, 0.90f);
+        FontRenderer::DrawText("OUT: " + audio.ActiveOutput().label + "   (-/+ VOL, O OUTPUT)",
+                               96.0f, hero_y + hero_h - 42.0f, 2.0f, 0.70f, 0.95f, 0.78f, 0.90f);
     }
 
     if (!media.ActiveUri().empty()) {
@@ -144,6 +195,8 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
             FontRenderer::DrawText(item.title, x + 16.0f, y + h - 36.0f, 2.2f, 1.0f, 1.0f, 1.0f, 0.96f);
         }
     }
+
+    RenderAudioOverlay(comp, audio, sw, sh);
 }
 
 } // namespace btvos::ui

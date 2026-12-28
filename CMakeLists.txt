@@ -21,6 +21,7 @@ add_executable(btvos_shell
     src/main.cpp
     src/core/Compositor.cpp
     src/core/FocusGrid.cpp
+    src/core/InputRouter.cpp
     src/media/MediaEngine.cpp
     src/media/SpatialAudio.cpp
     src/ui/FontRenderer.cpp
