@@ -57,6 +57,7 @@ InputAction InputRouter::TranslateEvent(const SDL_Event& ev) {
             case SDLK_MINUS:        return InputAction::VolumeDown;
             case SDLK_o:            return InputAction::CycleAudioOutput;
             case SDLK_m:            return InputAction::ToggleControlCenter;
+            case SDLK_r:            return InputAction::Refresh;
             default:                return InputAction::None;
         }
     }

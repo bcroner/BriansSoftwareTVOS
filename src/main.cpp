@@ -113,6 +113,9 @@ void DispatchAction(btvos::core::InputAction action,
                 }
             }
             break;
+        case btvos::core::InputAction::Refresh:
+            home_shelf.HandleScreenInput(btvos::core::NavDirection::Refresh, media_engine, spatial_audio);
+            break;
         case btvos::core::InputAction::ToggleControlCenter:
         case btvos::core::InputAction::None:
             break;

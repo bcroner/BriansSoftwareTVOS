@@ -244,6 +244,7 @@ bool HomeShelf::NotifyUserActivity() {
 void HomeShelf::OpenUri(const std::string& uri, media::MediaEngine& media, media::SpatialAudio& audio) {
     if (uri == "bfsp://feed") {
         active_screen_ = ActiveScreen::FreeSpeechGuide;
+        bfsp_client_.RefreshAsync();
         if (!channels_.empty() && media.ActiveUri().empty()) {
             media.OpenStream(channels_[selected_channel_].stream_uri);
             media.SetFullscreen(false);
@@ -312,6 +313,8 @@ bool HomeShelf::HandleScreenInput(core::NavDirection dir, media::MediaEngine& me
             media.SetFullscreen(false);
         } else if (dir == core::NavDirection::PlayPause) {
             media.TogglePlayPause();
+        } else if (dir == core::NavDirection::Refresh) {
+            bfsp_client_.RefreshAsync();
         }
         return true;
     }
@@ -640,7 +643,7 @@ void HomeShelf::RenderFreeSpeechGuide(core::Compositor& comp, const media::Media
     comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.05f, 0.07f, 0.12f, 0.96f);
     FontRenderer::DrawText("BRIANSFREESPEECHPLACE  |  LIVE CHANNEL GUIDE (BFSP://FEED)",
                            96.0f, 84.0f, 2.9f, 0.45f, 0.82f, 1.0f, 1.0f);
-    FontRenderer::DrawText("UP/DOWN: BROWSE CHANNELS   ENTER: TUNE STREAM   F: FULLSCREEN   BACKSPACE: HOME",
+    FontRenderer::DrawText("UP/DOWN: BROWSE   ENTER: TUNE   R: REFRESH FEED   F: FULLSCREEN   BACKSPACE: HOME",
                            96.0f, 124.0f, 1.8f, 0.68f, 0.80f, 0.94f, 0.90f);
 
     float list_w = (sw - 216.0f) * 0.56f;
@@ -669,9 +672,28 @@ void HomeShelf::RenderFreeSpeechGuide(core::Compositor& comp, const media::Media
     if (!channels_.empty()) {
         const auto& sel = channels_[selected_channel_];
         FontRenderer::DrawText("ON AIR: " + sel.number + " - " + sel.name,
-                               preview_x, preview_y + preview_h + 20.0f, 2.1f, 0.35f, 0.98f, 0.62f, 1.0f);
-        FontRenderer::DrawText(sel.program, preview_x, preview_y + preview_h + 50.0f, 1.9f, 0.88f, 0.92f, 0.98f, 0.95f);
-        FontRenderer::DrawText("URI: " + sel.stream_uri, preview_x, preview_y + preview_h + 78.0f, 1.6f, 0.62f, 0.78f, 0.92f, 0.90f);
+                               preview_x, preview_y + preview_h + 16.0f, 2.0f, 0.35f, 0.98f, 0.62f, 1.0f);
+        FontRenderer::DrawText("URI: " + sel.stream_uri, preview_x, preview_y + preview_h + 42.0f, 1.5f, 0.62f, 0.78f, 0.92f, 0.90f);
+    }
+
+    // Live BriansFreeSpeechPlace (.bdb + Ed25519) Feed Panel
+    const float feed_y = preview_y + preview_h + 68.0f;
+    const float feed_h = std::max(120.0f, (sh - 175.0f) - feed_y);
+    comp.DrawRect(preview_x, feed_y, preview_w, feed_h, 0.07f, 0.10f, 0.16f, 0.96f);
+    FontRenderer::DrawText("LIVE BFSP://FEED [" + bfsp_client_.StatusLabel() + "]",
+                           preview_x + 12.0f, feed_y + 10.0f, 1.55f, 0.38f, 0.85f, 1.0f, 1.0f);
+
+    const auto live_posts = bfsp_client_.GetPosts();
+    float py = feed_y + 36.0f;
+    for (size_t i = 0; i < live_posts.size() && py + 34.0f < feed_y + feed_h; ++i) {
+        const auto& post = live_posts[i];
+        std::string short_key = post.author_pubkey.size() > 12
+            ? post.author_pubkey.substr(0, 12) + "..." : post.author_pubkey;
+        std::string header = post.post_id + "  [" + short_key + "]";
+        std::string body = post.content.size() > 64 ? post.content.substr(0, 61) + "..." : post.content;
+        FontRenderer::DrawText(header, preview_x + 12.0f, py, 1.35f, 0.35f, 0.95f, 0.65f, 0.95f);
+        FontRenderer::DrawText(body, preview_x + 12.0f, py + 16.0f, 1.45f, 0.92f, 0.95f, 1.0f, 0.95f);
+        py += 38.0f;
     }
 
     RenderSpatialVuMeters(comp, audio, preview_x, sh - 165.0f, preview_w, 86.0f);

@@ -6,7 +6,7 @@
 
 namespace btvos::core {
 
-enum class NavDirection { Up, Down, Left, Right, Select, Back, PlayPause };
+enum class NavDirection { Up, Down, Left, Right, Select, Back, PlayPause, Refresh };
 
 struct FocusItem {
     uint64_t id{0};

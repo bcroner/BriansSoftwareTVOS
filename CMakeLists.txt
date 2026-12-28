@@ -21,6 +21,7 @@ set(BTVOS_SOURCES
     src/media/MediaEngine.cpp
     src/media/SpatialAudio.cpp
     src/ui/FontRenderer.cpp
+    src/net/BfspFeedClient.cpp
     src/ui/HomeShelf.cpp
 )
 

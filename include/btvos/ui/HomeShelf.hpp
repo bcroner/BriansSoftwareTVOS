@@ -5,6 +5,7 @@
 #include "btvos/core/FocusGrid.hpp"
 #include "btvos/media/MediaEngine.hpp"
 #include "btvos/media/SpatialAudio.hpp"
+#include "btvos/net/BfspFeedClient.hpp"
 #include <string>
 #include <vector>
 
@@ -89,6 +90,7 @@ private:
 
     std::vector<BroadcastChannel> channels_;
     size_t selected_channel_{0};
+    net::BfspFeedClient bfsp_client_{"127.0.0.1", 8080};
 };
 
 } // namespace btvos::ui
