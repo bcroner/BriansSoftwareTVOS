@@ -8,6 +8,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <termios.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -52,22 +54,69 @@ void HandleSigInt(int) {
     g_running.store(false);
 }
 
+struct ZoneDspState {
+    std::atomic<float> zone_gain{1.0f};
+    std::atomic<bool> muted{false};
+    std::atomic<float> trim_l{1.0f};
+    std::atomic<float> trim_r{1.0f};
+    std::atomic<float> trim_c{1.0f};
+    std::atomic<float> trim_lfe{1.0f};
+};
+
+class TerminalRawGuard {
+public:
+    TerminalRawGuard() {
+        if (::isatty(STDIN_FILENO)) {
+            ::tcgetattr(STDIN_FILENO, &orig_);
+            termios raw = orig_;
+            raw.c_lflag &= ~(ECHO | ICANON);
+            raw.c_cc[VMIN] = 0;
+            raw.c_cc[VTIME] = 0;
+            ::tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+            active_ = true;
+        }
+    }
+    ~TerminalRawGuard() {
+        if (active_) {
+            ::tcsetattr(STDIN_FILENO, TCSANOW, &orig_);
+        }
+    }
+
+private:
+    termios orig_{};
+    bool active_{false};
+};
+
 class StereoMixRingBuffer {
 public:
     explicit StereoMixRingBuffer(size_t capacity_samples)
         : buf_(capacity_samples, 0.0f) {}
 
-    void PushDownmixedStereo(const float* pcm14, size_t frames) {
+    void PushDownmixedStereo(const float* pcm14, size_t frames, const ZoneDspState& dsp) {
         std::lock_guard<std::mutex> lock(mtx_);
+        if (dsp.muted.load()) {
+            for (size_t f = 0; f < frames; ++f) {
+                PushSampleLocked(0.0f);
+                PushSampleLocked(0.0f);
+            }
+            return;
+        }
+
+        const float zg = dsp.zone_gain.load();
+        const float tl = dsp.trim_l.load();
+        const float tr = dsp.trim_r.load();
+        const float tc = dsp.trim_c.load();
+        const float tlfe = dsp.trim_lfe.load();
+
         for (size_t f = 0; f < frames; ++f) {
             const float* ch = pcm14 + f * kNumChannels;
-            float left = ch[0] + 0.707f * ch[2] + 0.5f * ch[3] +
+            float left = (ch[0] * tl) + (0.707f * ch[2] * tc) + (0.5f * ch[3] * tlfe) +
                          0.707f * (ch[4] + ch[6] + ch[8] + ch[10] + ch[12]);
-            float right = ch[1] + 0.707f * ch[2] + 0.5f * ch[3] +
+            float right = (ch[1] * tr) + (0.707f * ch[2] * tc) + (0.5f * ch[3] * tlfe) +
                           0.707f * (ch[5] + ch[7] + ch[9] + ch[11] + ch[13]);
 
-            left = std::clamp(left * 0.45f, -1.0f, 1.0f);
-            right = std::clamp(right * 0.45f, -1.0f, 1.0f);
+            left = std::clamp(left * 0.45f * zg, -1.0f, 1.0f);
+            right = std::clamp(right * 0.45f * zg, -1.0f, 1.0f);
 
             PushSampleLocked(left);
             PushSampleLocked(right);
@@ -106,6 +155,44 @@ private:
     size_t size_{0};
 };
 
+void AdjustAtomicFloat(std::atomic<float>& target, float delta, float lo, float hi) {
+    float next = std::clamp(target.load() + delta, lo, hi);
+    target.store(next);
+}
+
+void PollZoneControls(ZoneDspState& dsp) {
+    char ch = 0;
+    while (::read(STDIN_FILENO, &ch, 1) == 1) {
+        switch (ch) {
+            case 'q':
+            case 'Q': g_running.store(false); break;
+            case 'm':
+            case 'M': dsp.muted.store(!dsp.muted.load()); break;
+            case '-':
+            case '_': AdjustAtomicFloat(dsp.zone_gain, -0.05f, 0.0f, 2.0f); break;
+            case '=':
+            case '+': AdjustAtomicFloat(dsp.zone_gain, 0.05f, 0.0f, 2.0f); break;
+            case '1': AdjustAtomicFloat(dsp.trim_l, -0.10f, 0.0f, 2.0f); break;
+            case '2': AdjustAtomicFloat(dsp.trim_l, 0.10f, 0.0f, 2.0f); break;
+            case '3': AdjustAtomicFloat(dsp.trim_r, -0.10f, 0.0f, 2.0f); break;
+            case '4': AdjustAtomicFloat(dsp.trim_r, 0.10f, 0.0f, 2.0f); break;
+            case '5': AdjustAtomicFloat(dsp.trim_c, -0.10f, 0.0f, 2.0f); break;
+            case '6': AdjustAtomicFloat(dsp.trim_c, 0.10f, 0.0f, 2.0f); break;
+            case '7': AdjustAtomicFloat(dsp.trim_lfe, -0.10f, 0.0f, 2.0f); break;
+            case '8': AdjustAtomicFloat(dsp.trim_lfe, 0.10f, 0.0f, 2.0f); break;
+            case '0':
+                dsp.zone_gain.store(1.0f);
+                dsp.muted.store(false);
+                dsp.trim_l.store(1.0f);
+                dsp.trim_r.store(1.0f);
+                dsp.trim_c.store(1.0f);
+                dsp.trim_lfe.store(1.0f);
+                break;
+            default: break;
+        }
+    }
+}
+
 #ifndef BTVOS_DRM_BACKEND
 void SdlAudioCallback(void* userdata, uint8_t* stream, int len) {
     auto* ring = static_cast<StereoMixRingBuffer*>(userdata);
@@ -121,8 +208,12 @@ int main(int argc, char** argv) {
     std::string mcast_group = (argc > 2) ? argv[2] : "239.255.9.14";
     std::string room_name = (argc > 3) ? argv[3] : "Zone-1";
 
+    ZoneDspState dsp{};
+    if (argc > 4) dsp.zone_gain.store(std::clamp(std::stof(argv[4]), 0.0f, 2.0f));
+
     std::signal(SIGINT, HandleSigInt);
     std::signal(SIGTERM, HandleSigInt);
+    TerminalRawGuard tty_guard;
 
     int sock = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (sock < 0) {
@@ -161,7 +252,7 @@ int main(int argc, char** argv) {
 
     timeval tv{};
     tv.tv_sec = 0;
-    tv.tv_usec = 200000;
+    tv.tv_usec = 100000;
     ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     StereoMixRingBuffer ring_buffer(kSampleRate * 2);
@@ -192,7 +283,7 @@ int main(int argc, char** argv) {
     SDL_PauseAudioDevice(dev, 0);
     const char* driver_name = SDL_GetCurrentAudioDriver();
     std::cout << "[" << room_name << "] Listening on UDP :" << port
-              << " | Backend: " << (driver_name ? driver_name : "SDL2") << " (" << obtained.freq << " Hz)\n";
+              << " | Backend: " << (driver_name ? driver_name : "SDL2") << "\n";
 #else
     snd_pcm_t* alsa_handle = nullptr;
     if (snd_pcm_open(&alsa_handle, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0 ||
@@ -205,13 +296,16 @@ int main(int argc, char** argv) {
     std::cout << "[" << room_name << "] Listening on UDP :" << port << " | Backend: ALSA (48000 Hz)\n";
 #endif
 
+    std::cout << "Controls: [-/+] Zone Vol | [M] Mute | [1/2] L | [3/4] R | [5/6] C | [7/8] LFE | [0] Reset | [Q] Quit\n";
+
     std::vector<uint8_t> rx_buf(65536);
     std::array<float, kNumChannels> peak_levels{};
     uint64_t packets_rx = 0;
-    uint64_t last_seq = 0;
     auto last_print = std::chrono::steady_clock::now();
 
     while (g_running.load()) {
+        PollZoneControls(dsp);
+
         sockaddr_in src_addr{};
         socklen_t src_len = sizeof(src_addr);
         ssize_t bytes = ::recvfrom(sock, rx_buf.data(), rx_buf.size(), 0,
@@ -225,7 +319,7 @@ int main(int argc, char** argv) {
                 size_t expected_pcm_bytes = static_cast<size_t>(hdr.frames_per_packet) * kNumChannels * sizeof(float);
                 if (static_cast<size_t>(bytes) >= sizeof(hdr) + expected_pcm_bytes) {
                     const float* pcm = reinterpret_cast<const float*>(rx_buf.data() + sizeof(hdr));
-                    ring_buffer.PushDownmixedStereo(pcm, hdr.frames_per_packet);
+                    ring_buffer.PushDownmixedStereo(pcm, hdr.frames_per_packet, dsp);
 
 #ifdef BTVOS_DRM_BACKEND
                     std::vector<float> stereo_out(hdr.frames_per_packet * 2);
@@ -241,7 +335,6 @@ int main(int argc, char** argv) {
                         }
                     }
                     ++packets_rx;
-                    last_seq = hdr.sequence;
                 }
             }
         }
@@ -249,12 +342,19 @@ int main(int argc, char** argv) {
         auto now = std::chrono::steady_clock::now();
         if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_print).count() >= 250) {
             last_print = now;
-            std::cout << "\r[" << room_name << " PKTS:" << std::setw(6) << packets_rx << " SEQ:" << std::setw(6) << last_seq << "] ";
-            for (size_t ch = 0; ch < kNumChannels; ++ch) {
-                int bars = static_cast<int>(std::round(std::clamp(peak_levels[ch], 0.0f, 1.0f) * 4.0f));
-                std::cout << kLabels[ch] << ":" << std::string(bars, '#') << std::string(4 - bars, '.') << " ";
-                peak_levels[ch] *= 0.35f;
+            int vol_pct = static_cast<int>(std::round(dsp.zone_gain.load() * 100.0f));
+            std::cout << "\r[" << room_name
+                      << (dsp.muted.load() ? " MUTED" : (" VOL:" + std::to_string(vol_pct) + "%"))
+                      << " L:" << std::fixed << std::setprecision(1) << dsp.trim_l.load()
+                      << " R:" << dsp.trim_r.load()
+                      << " C:" << dsp.trim_c.load()
+                      << " LFE:" << dsp.trim_lfe.load()
+                      << " PKTS:" << packets_rx << "] ";
+            for (size_t ch = 0; ch < 6; ++ch) {
+                int bars = static_cast<int>(std::round(std::clamp(peak_levels[ch], 0.0f, 1.0f) * 3.0f));
+                std::cout << kLabels[ch] << ":" << std::string(bars, '#') << std::string(3 - bars, '.') << " ";
             }
+            for (size_t ch = 0; ch < kNumChannels; ++ch) peak_levels[ch] *= 0.35f;
             std::cout << std::flush;
         }
     }
