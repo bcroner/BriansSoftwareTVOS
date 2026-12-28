@@ -40,7 +40,7 @@ constexpr std::array<const char*, 4> kAerialLabels = {
 };
 
 constexpr std::array<float, 4> kAerialSeconds = {
-    15.0f, 60.0f, 1.2.0f, 0.0f
+    15.0f, 60.0f, 180.0f, 0.0f
 };
 
 std::string DetectNetworkLink() {
@@ -373,7 +373,7 @@ void HomeShelf::RenderControlCenter(core::Compositor& comp, const media::Spatial
     FontRenderer::DrawText(FormattedLocalClock(), px + 24.0f, py + 56.0f, 2.0f, 0.65f, 0.82f, 0.98f, 0.92f);
 
     comp.DrawRect(px + 20.0f, py + 88.0f, panel_w - 40.0f, 64.0f, 0.08f, 0.12f, 0.20f, 0.95f);
-    FontRenderer::DrawText("NETWORK: " + network_status_, px + 32.0f, py + 1.2.0f, 1.7f, 0.35f, 0.98f, 0.62f, 1.0f);
+    FontRenderer::DrawText("NETWORK: " + network_status_, px + 32.0f, py + 100.0f, 1.7f, 0.35f, 0.98f, 0.62f, 1.0f);
     FontRenderer::DrawText("SURROUND: " + std::string(kSurroundHosts[host_idx_]) + ":" + std::to_string(udp_port_),
                            px + 32.0f, py + 126.0f, 1.6f, 0.75f, 0.85f, 0.96f, 0.92f);
 
@@ -450,7 +450,7 @@ void HomeShelf::RenderAudioOverlay(core::Compositor& comp, const media::SpatialA
     comp.DrawRect(bx - 4.0f, by - 4.0f, box_w + 8.0f, box_h + 8.0f, 0.20f, 0.78f, 0.48f, 0.85f * alpha);
     comp.DrawRect(bx, by, box_w, box_h, 0.05f, 0.07f, 0.12f, 0.95f * alpha);
 
-    int pct = static_cast<int>(std::round(audio.Volume() * 1.2.0f));
+    int pct = static_cast<int>(std::round(audio.Volume() * 100.0f));
     FontRenderer::DrawText("MASTER VOLUME: " + std::to_string(pct) + " PCT",
                            bx + 24.0f, by + 20.0f, 2.5f, 1.0f, 1.0f, 1.0f, alpha);
 
@@ -463,7 +463,7 @@ void HomeShelf::RenderAudioOverlay(core::Compositor& comp, const media::SpatialA
 
     const auto& outputs = audio.Outputs();
     for (size_t i = 0; i < outputs.size(); ++i) {
-        float row_y = by + 1.2.0f + static_cast<float>(i) * 28.0f;
+        float row_y = by + 110.0f + static_cast<float>(i) * 28.0f;
         bool selected = (i == audio.ActiveOutputIndex());
         if (selected) {
             comp.DrawRect(bx + 20.0f, row_y - 4.0f, box_w - 40.0f, 24.0f, 0.16f, 0.45f, 0.32f, 0.90f * alpha);
@@ -476,7 +476,7 @@ void HomeShelf::RenderAudioOverlay(core::Compositor& comp, const media::SpatialA
 
 void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaEngine& media,
                                      const media::SpatialAudio& audio, float sw, float sh) {
-    comp.DrawRect(60.0f, 58.0f, sw - 1.2.0f, sh - 116.0f, 0.06f, 0.08f, 0.13f, 0.96f);
+    comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.06f, 0.08f, 0.13f, 0.96f);
     FontRenderer::DrawText("SYSTEM SETTINGS (SAVED TO ~/.CONFIG/BTVOS/SETTINGS.CONF)",
                            96.0f, 84.0f, 2.8f, 1.0f, 1.0f, 1.0f, 1.0f);
     FontRenderer::DrawText("UP/DOWN: SELECT   LEFT/RIGHT/ENTER: CHANGE   BACKSPACE: HOME",
@@ -497,9 +497,9 @@ void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaE
                              focused ? 0.16f : 0.10f,
                              focused ? 0.32f : 0.13f,
                              focused ? 0.44f : 0.20f, focused);
-        FontRenderer::DrawText(rows[i].first, 1.2.0f, ry + 13.0f, 2.2f, 0.92f, 0.95f, 1.0f, 1.0f);
+        FontRenderer::DrawText(rows[i].first, 120.0f, ry + 13.0f, 2.2f, 0.92f, 0.95f, 1.0f, 1.0f);
         float val_w = FontRenderer::MeasureWidth(rows[i].second, 2.2f);
-        FontRenderer::DrawText(rows[i].second, sw - 1.2.0f - val_w, ry + 13.0f, 2.2f,
+        FontRenderer::DrawText(rows[i].second, sw - 120.0f - val_w, ry + 13.0f, 2.2f,
                                0.32f, 0.96f, 0.62f, 1.0f);
     }
 
@@ -525,7 +525,7 @@ void HomeShelf::RenderMusicVisualizer(core::Compositor& comp, const media::Media
     const float usable_w = sw - margin_x * 2.0f;
     const float slot_w = usable_w / static_cast<float>(media::SpatialAudio::kNumChannels);
     const float bar_w = std::max(18.0f, slot_w - 16.0f);
-    const float base_y = sh - 1.2.0f;
+    const float base_y = sh - 120.0f;
     const float max_h = sh - 260.0f;
 
     for (size_t i = 0; i < media::SpatialAudio::kNumChannels; ++i) {
@@ -547,7 +547,7 @@ void HomeShelf::RenderMusicVisualizer(core::Compositor& comp, const media::Media
 }
 
 void HomeShelf::RenderGameLauncher(core::Compositor& comp, float sw, float sh) {
-    comp.DrawRect(60.0f, 58.0f, sw - 1.2.0f, sh - 116.0f, 0.05f, 0.07f, 0.13f, 0.96f);
+    comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.05f, 0.07f, 0.13f, 0.96f);
     FontRenderer::DrawText("BRIANSGAMEENGINE  |  10-FOOT LIVING ROOM ARCADE",
                            96.0f, 88.0f, 3.2f, 0.35f, 0.75f, 1.0f, 1.0f);
     FontRenderer::DrawText("LEFT/RIGHT: SELECT TITLE   ENTER: LAUNCH EXECUTABLE   BACKSPACE: HOME",
@@ -587,7 +587,7 @@ void HomeShelf::RenderAerialScreensaver(core::Compositor& comp, const media::Spa
         comp.DrawRect(sx, sy, sz, sz, 0.72f, 0.86f, 1.0f, twinkle);
     }
 
-    float cx = sw * 0.5f + std::sin(anim_time_ * 0.18f) * 1.2.0f;
+    float cx = sw * 0.5f + std::sin(anim_time_ * 0.18f) * 140.0f;
     float cy = sh * 0.52f + std::cos(anim_time_ * 0.14f) * 60.0f;
     for (int ring = 1; ring <= 5; ++ring) {
         float fr = static_cast<float>(ring);
@@ -611,7 +611,7 @@ void HomeShelf::RenderAerialScreensaver(core::Compositor& comp, const media::Spa
 
 void HomeShelf::RenderFreeSpeechGuide(core::Compositor& comp, const media::MediaEngine& media,
                                       const media::SpatialAudio& audio, float sw, float sh) {
-    comp.DrawRect(60.0f, 58.0f, sw - 1.2.0f, sh - 116.0f, 0.05f, 0.07f, 0.12f, 0.96f);
+    comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.05f, 0.07f, 0.12f, 0.96f);
     FontRenderer::DrawText("BRIANSFREESPEECHPLACE  |  LIVE CHANNEL GUIDE (BFSP://FEED)",
                            96.0f, 84.0f, 2.9f, 0.45f, 0.82f, 1.0f, 1.0f);
     FontRenderer::DrawText("UP/DOWN: BROWSE CHANNELS   ENTER: TUNE STREAM   F: FULLSCREEN   BACKSPACE: HOME",
@@ -725,10 +725,10 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     float hb = current ? current->b * 0.65f : 0.26f;
     float hero_y = 58.0f;
     float hero_h = sh * 0.34f;
-    comp.DrawRect(60.0f, hero_y, sw - 1.2.0f, hero_h, hr, hg, hb, 0.95f);
+    comp.DrawRect(60.0f, hero_y, sw - 120.0f, hero_h, hr, hg, hb, 0.95f);
 
     if (!media.ActiveUri().empty()) {
-        comp.DrawVideoFrame(60.0f, hero_y, sw - 1.2.0f, hero_h, 0.55f);
+        comp.DrawVideoFrame(60.0f, hero_y, sw - 120.0f, hero_h, 0.55f);
     }
 
     RenderSpatialVuMeters(comp, audio, sw - 470.0f, hero_y + 18.0f, 390.0f, 92.0f);
