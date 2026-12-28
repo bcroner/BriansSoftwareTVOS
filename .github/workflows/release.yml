@@ -1,0 +1,74 @@
+name: Release BriansSoftwareTVOS
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: brew install sdl2 ffmpeg pkg-config cmake ninja
+      - name: Configure & Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+      - name: Package macOS Apple Silicon Archive
+        run: |
+          PKG="btvos-${GITHUB_REF_NAME}-macos-arm64"
+          mkdir -p "dist/${PKG}"
+          cp build/btvos_shell build/btvos-surround-receiver README.md LICENSE "dist/${PKG}/"
+          tar -czf "dist/${PKG}.tar.gz" -C dist "${PKG}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-release
+          path: dist/*.tar.gz
+
+  build-linux-arm64-drm:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install DRM/KMS, GBM/EGL & ALSA dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libdrm-dev libgbm-dev libegl-dev libgl1-mesa-dev \
+            libasound2-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+      - name: Configure & Build Bare-Metal DRM Backend
+        run: |
+          cmake -S . -B build-drm -G Ninja -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON
+          cmake --build build-drm -j
+      - name: Package Linux ARM64 Archive
+        run: |
+          PKG="btvos-${GITHUB_REF_NAME}-linux-arm64-drm"
+          mkdir -p "dist/${PKG}"
+          cp build-drm/btvos_shell build-drm/btvos-surround-receiver README.md LICENSE "dist/${PKG}/"
+          tar -czf "dist/${PKG}.tar.gz" -C dist "${PKG}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-release
+          path: dist/*.tar.gz
+
+  publish-release:
+    needs: [build-macos-arm64, build-linux-arm64-drm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub Release & Attach Binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" artifacts/*.tar.gz \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "BriansSoftwareTVOS ${GITHUB_REF_NAME}" \
+            --generate-notes
