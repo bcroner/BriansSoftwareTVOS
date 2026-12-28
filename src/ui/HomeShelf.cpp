@@ -5,9 +5,13 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
+#include <unistd.h>
 
 namespace btvos::ui {
 namespace {
@@ -40,13 +44,32 @@ std::string FormattedLocalClock() {
 
 } // namespace
 
+void HomeShelf::ApplyConfig(const core::TvSettings& cfg, media::SpatialAudio& audio) {
+    resolution_idx_ = cfg.resolution_idx % kResPresets.size();
+    host_idx_ = cfg.surround_host_idx % kSurroundHosts.size();
+    udp_port_ = cfg.udp_port;
+    audio.SetVolume(cfg.volume);
+    audio.SetOutputIndex(cfg.audio_output_idx);
+    audio.BindWirelessSurroundTarget(audio.ActiveOutput().id, kSurroundHosts[host_idx_], udp_port_);
+}
+
+void HomeShelf::PersistConfig(const media::SpatialAudio& audio) const {
+    core::TvSettings cfg{};
+    cfg.resolution_idx = resolution_idx_;
+    cfg.audio_output_idx = audio.ActiveOutputIndex();
+    cfg.surround_host_idx = host_idx_;
+    cfg.udp_port = udp_port_;
+    cfg.volume = audio.Volume();
+    core::ConfigStore::Save(cfg);
+}
+
 void HomeShelf::PopulateDefaults(core::FocusGrid& grid) {
     grid.AddShelf({
         "TOP APPS",
         {
             {1, "BRIANSFLIX", "4K HDR + SPATIAL AUDIO", "bflix://home", 0.72f, 0.12f, 0.18f},
             {2, "BRIANSMUSIC", "LOSSLESS HI-FI + 9.1.4 VISUALIZER", "bmusic://home", 0.14f, 0.58f, 0.34f},
-            {3, "BRIANSGAMEENGINE", "LIVING ROOM ARCADE", "bgame://launcher", 0.18f, 0.38f, 0.78f},
+            {3, "BRIANSGAMEENGINE", "LIVING ROOM ARCADE & LAUNCHER", "bgame://launcher", 0.18f, 0.38f, 0.78f},
             {4, "FREESPEECHPLACE", "LIVE STREAMS & CHANNELS", "bfsp://feed", 0.22f, 0.24f, 0.30f},
             {5, "SETTINGS", "DISPLAY, EARC & 9.1.4 NETWORK", "btvos://settings", 0.32f, 0.35f, 0.40f}
         }
@@ -60,6 +83,29 @@ void HomeShelf::PopulateDefaults(core::FocusGrid& grid) {
             {103, "PSYCHO TOWN", "METAVERSE PREMIERE", "bgame://launch/psychotown", 0.48f, 0.18f, 0.56f}
         }
     });
+
+    const char* home = std::getenv("HOME");
+    std::string base = home ? (std::string(home) + "/Documents/GitHub/BriansGameEngine/build") : "./";
+    games_ = {
+        {"allclowns", "ALL CLOWNS", "ACTION / PASSION EDITION", base + "/BriansGamePlayer", 0.78f, 0.16f, 0.22f},
+        {"psychotown", "PSYCHO TOWN", "OPEN-WORLD METAVERSE", base + "/BriansGamePlayer", 0.48f, 0.18f, 0.62f},
+        {"sandbox", "BRIANSGAMEENGINE SANDBOX", "C++20 3D RUNTIME + MINIAUDIO 3D", base + "/BriansGameEditor", 0.16f, 0.42f, 0.80f}
+    };
+}
+
+void HomeShelf::LaunchExternalGame(const GameEntry& game) {
+    if (std::filesystem::exists(game.binary_path)) {
+        pid_t pid = ::fork();
+        if (pid == 0) {
+            ::execl(game.binary_path.c_str(), game.binary_path.c_str(), "--game", game.id.c_str(), nullptr);
+            ::_exit(127);
+        }
+        game_launch_status_ = "LAUNCHED PROCESS: " + game.title + " (PID " + std::to_string(pid) + ")";
+        std::cout << "[GameLauncher] " << game_launch_status_ << "\n";
+    } else {
+        game_launch_status_ = "READY TO LAUNCH: " + game.title + " (BUILD BRIANSGAMEENGINE TO RUN)";
+        std::cout << "[GameLauncher] Binary not found at " << game.binary_path << "\n";
+    }
 }
 
 void HomeShelf::OpenUri(const std::string& uri, media::MediaEngine& media, media::SpatialAudio& audio) {
@@ -75,6 +121,17 @@ void HomeShelf::OpenUri(const std::string& uri, media::MediaEngine& media, media
             media.SetFullscreen(false);
         }
         audio.SetActivePlayback(true);
+        return;
+    }
+    if (uri.rfind("bgame://", 0) == 0) {
+        active_screen_ = ActiveScreen::GameLauncher;
+        for (size_t i = 0; i < games_.size(); ++i) {
+            if (uri.find(games_[i].id) != std::string::npos) {
+                selected_game_ = i;
+                LaunchExternalGame(games_[i]);
+                break;
+            }
+        }
         return;
     }
     media.OpenStream(uri);
@@ -103,6 +160,15 @@ bool HomeShelf::HandleScreenInput(core::NavDirection dir, media::MediaEngine& me
         return true;
     }
 
+    if (active_screen_ == ActiveScreen::GameLauncher) {
+        if (dir == core::NavDirection::Left && selected_game_ > 0) --selected_game_;
+        else if (dir == core::NavDirection::Right && selected_game_ + 1 < games_.size()) ++selected_game_;
+        else if (dir == core::NavDirection::Select && !games_.empty()) {
+            LaunchExternalGame(games_[selected_game_]);
+        }
+        return true;
+    }
+
     constexpr size_t kNumRows = 4;
     if (dir == core::NavDirection::Up) {
         settings_row_ = (settings_row_ == 0) ? (kNumRows - 1) : (settings_row_ - 1);
@@ -121,6 +187,7 @@ bool HomeShelf::HandleScreenInput(core::NavDirection dir, media::MediaEngine& me
             udp_port_ = static_cast<uint16_t>(udp_port_ + step);
             audio.BindWirelessSurroundTarget(audio.ActiveOutput().id, kSurroundHosts[host_idx_], udp_port_);
         }
+        PersistConfig(audio);
     }
     return true;
 }
@@ -202,7 +269,8 @@ void HomeShelf::RenderAudioOverlay(core::Compositor& comp, const media::SpatialA
 void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaEngine& media,
                                      const media::SpatialAudio& audio, float sw, float sh) {
     comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.06f, 0.08f, 0.13f, 0.96f);
-    FontRenderer::DrawText("SYSTEM SETTINGS (BTVOS://SETTINGS)", 96.0f, 88.0f, 3.8f, 1.0f, 1.0f, 1.0f, 1.0f);
+    FontRenderer::DrawText("SYSTEM SETTINGS (SAVED TO ~/.CONFIG/BTVOS/SETTINGS.CONF)",
+                           96.0f, 88.0f, 3.0f, 1.0f, 1.0f, 1.0f, 1.0f);
     FontRenderer::DrawText("UP/DOWN: SELECT   LEFT/RIGHT/ENTER: CHANGE   BACKSPACE: HOME",
                            96.0f, 134.0f, 2.0f, 0.60f, 0.78f, 0.95f, 0.90f);
 
@@ -231,7 +299,7 @@ void HomeShelf::RenderSettingsScreen(core::Compositor& comp, const media::MediaE
     FontRenderer::DrawText("VIDEO PIPELINE: " + media.HardwareBackend() +
                            "   |   UDP PACKETS SENT: " + std::to_string(audio.PacketsSent()),
                            118.0f, info_y + 18.0f, 2.0f, 0.72f, 0.85f, 0.96f, 0.95f);
-    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 0.7.0",
+    FontRenderer::DrawText("LICENSE: GNU AGPL-3.0-OR-LATER   |   VERSION: BRIANSSOFTWARETVOS 0.8.0",
                            118.0f, info_y + 50.0f, 1.8f, 0.58f, 0.70f, 0.82f, 0.90f);
 }
 
@@ -269,6 +337,34 @@ void HomeShelf::RenderMusicVisualizer(core::Compositor& comp, const media::Media
                            64.0f, sh - 46.0f, 2.0f, 0.65f, 0.78f, 0.90f, 0.92f);
 }
 
+void HomeShelf::RenderGameLauncher(core::Compositor& comp, float sw, float sh) {
+    comp.DrawRect(60.0f, 58.0f, sw - 120.0f, sh - 116.0f, 0.05f, 0.07f, 0.13f, 0.96f);
+    FontRenderer::DrawText("BRIANSGAMEENGINE  |  10-FOOT LIVING ROOM ARCADE",
+                           96.0f, 88.0f, 3.2f, 0.35f, 0.75f, 1.0f, 1.0f);
+    FontRenderer::DrawText("LEFT/RIGHT: SELECT TITLE   ENTER: LAUNCH EXECUTABLE   BACKSPACE: HOME",
+                           96.0f, 134.0f, 2.0f, 0.72f, 0.82f, 0.95f, 0.90f);
+
+    float card_w = (sw - 240.0f) / 3.0f;
+    float card_h = sh * 0.44f;
+    float card_y = 185.0f;
+
+    for (size_t i = 0; i < games_.size(); ++i) {
+        const auto& g = games_[i];
+        bool focused = (i == selected_game_);
+        float cx = 96.0f + static_cast<float>(i) * (card_w + 24.0f);
+        comp.DrawRoundedCard(cx, card_y, card_w, card_h, g.r, g.g, g.b, focused);
+        FontRenderer::DrawText(g.title, cx + 20.0f, card_y + 32.0f, 2.5f, 1.0f, 1.0f, 1.0f, 1.0f);
+        FontRenderer::DrawText(g.genre, cx + 20.0f, card_y + 72.0f, 1.8f, 0.88f, 0.92f, 0.98f, 0.92f);
+        FontRenderer::DrawText(focused ? "[ PRESS ENTER TO PLAY ]" : "READY",
+                               cx + 20.0f, card_y + card_h - 38.0f, 1.8f, 0.30f, 0.98f, 0.60f, 1.0f);
+    }
+
+    if (!game_launch_status_.empty()) {
+        comp.DrawRect(96.0f, sh - 132.0f, sw - 192.0f, 48.0f, 0.12f, 0.25f, 0.18f, 0.95f);
+        FontRenderer::DrawText(game_launch_status_, 116.0f, sh - 116.0f, 2.1f, 0.35f, 0.98f, 0.62f, 1.0f);
+    }
+}
+
 void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
                        const media::MediaEngine& media, const media::SpatialAudio& audio,
                        int screen_w, int screen_h) {
@@ -276,7 +372,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
     const float sh = static_cast<float>(screen_h);
 
     if (active_screen_ == ActiveScreen::Settings) {
-        FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.7", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.8", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
         std::string clock_str = FormattedLocalClock();
         FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
         RenderSettingsScreen(comp, media, audio, sw, sh);
@@ -286,6 +382,15 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
 
     if (active_screen_ == ActiveScreen::MusicVisualizer) {
         RenderMusicVisualizer(comp, media, audio, sw, sh);
+        RenderAudioOverlay(comp, audio, sw, sh);
+        return;
+    }
+
+    if (active_screen_ == ActiveScreen::GameLauncher) {
+        FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.8", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+        std::string clock_str = FormattedLocalClock();
+        FontRenderer::DrawText(clock_str, sw - 64.0f - FontRenderer::MeasureWidth(clock_str, 3.0f), 20.0f, 3.0f);
+        RenderGameLauncher(comp, sw, sh);
         RenderAudioOverlay(comp, audio, sw, sh);
         return;
     }
@@ -303,7 +408,7 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
         return;
     }
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.7", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.8", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);

@@ -40,7 +40,9 @@ public:
     void SetLayout(ChannelLayout layout);
     void BindWirelessSurroundTarget(const std::string& endpoint, const std::string& host = "127.0.0.1", uint16_t port = 9140);
     void SetActivePlayback(bool active);
+    void SetVolume(float vol);
     void AdjustVolume(float delta);
+    void SetOutputIndex(size_t idx);
     void CycleOutputDevice();
     void Stop();
 

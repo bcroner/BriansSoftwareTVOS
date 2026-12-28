@@ -16,6 +16,7 @@ endif()
 set(BTVOS_SOURCES
     src/main.cpp
     src/core/Compositor.cpp
+    src/core/ConfigStore.cpp
     src/core/FocusGrid.cpp
     src/media/MediaEngine.cpp
     src/media/SpatialAudio.cpp

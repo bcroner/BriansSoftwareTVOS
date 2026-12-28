@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "btvos/core/Compositor.hpp"
+#include "btvos/core/ConfigStore.hpp"
 #include "btvos/core/FocusGrid.hpp"
 #include "btvos/core/InputRouter.hpp"
 #include "btvos/media/MediaEngine.hpp"
@@ -65,14 +66,17 @@ void DispatchAction(btvos::core::InputAction action,
             break;
         case btvos::core::InputAction::VolumeUp:
             spatial_audio.AdjustVolume(0.05f);
+            home_shelf.PersistConfig(spatial_audio);
             home_shelf.TriggerAudioOverlay();
             break;
         case btvos::core::InputAction::VolumeDown:
             spatial_audio.AdjustVolume(-0.05f);
+            home_shelf.PersistConfig(spatial_audio);
             home_shelf.TriggerAudioOverlay();
             break;
         case btvos::core::InputAction::CycleAudioOutput:
             spatial_audio.CycleOutputDevice();
+            home_shelf.PersistConfig(spatial_audio);
             home_shelf.TriggerAudioOverlay();
             break;
         case btvos::core::InputAction::Select:
@@ -100,7 +104,8 @@ int main(int argc, char** argv) {
     btvos::media::SpatialAudio spatial_audio;
     btvos::ui::HomeShelf home_shelf;
 
-    spatial_audio.BindWirelessSurroundTarget("btvos-surround://9.1.4-living-room");
+    auto saved_cfg = btvos::core::ConfigStore::Load();
+    home_shelf.ApplyConfig(saved_cfg, spatial_audio);
     home_shelf.PopulateDefaults(focus_grid);
 
     std::vector<uint8_t> upload_rgba;
@@ -148,7 +153,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.7.0 (Settings + BriansStreamingMusic Visualizer)",
+        "BriansSoftwareTVOS v0.8.0 (Game Launcher + Persistent Config)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
@@ -187,6 +192,7 @@ int main(int argc, char** argv) {
     SDL_Quit();
 #endif
 
+    home_shelf.PersistConfig(spatial_audio);
     media_engine.Stop();
     spatial_audio.Stop();
     return 0;

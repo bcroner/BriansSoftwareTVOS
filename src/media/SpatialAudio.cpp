@@ -32,16 +32,24 @@ void SpatialAudio::SetActivePlayback(bool active) {
     active_playback_.store(active);
 }
 
+void SpatialAudio::SetVolume(float vol) {
+    volume_.store(std::clamp(vol, 0.0f, 1.0f));
+}
+
 void SpatialAudio::AdjustVolume(float delta) {
-    float next = std::clamp(volume_.load() + delta, 0.0f, 1.0f);
-    volume_.store(next);
+    SetVolume(volume_.load() + delta);
+}
+
+void SpatialAudio::SetOutputIndex(size_t idx) {
+    size_t clamped = idx % outputs_.size();
+    active_output_idx_.store(clamped);
+    layout_ = outputs_[clamped].layout;
+    wireless_endpoint_ = outputs_[clamped].id;
 }
 
 void SpatialAudio::CycleOutputDevice() {
     size_t next = (active_output_idx_.load() + 1) % outputs_.size();
-    active_output_idx_.store(next);
-    layout_ = outputs_[next].layout;
-    wireless_endpoint_ = outputs_[next].id;
+    SetOutputIndex(next);
     std::cout << "[SpatialAudio] Switched output to: " << outputs_[next].label << "\n";
 }
 
