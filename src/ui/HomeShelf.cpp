@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "btvos/ui/HomeShelf.hpp"
 #include "btvos/ui/FontRenderer.hpp"
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <iomanip>
@@ -47,22 +48,50 @@ void HomeShelf::PopulateDefaults(core::FocusGrid& grid) {
     });
 }
 
+void HomeShelf::RenderSpatialVuMeters(core::Compositor& comp, const media::SpatialAudio& audio,
+                                      float x, float y, float w, float h) {
+    comp.DrawRect(x, y, w, h, 0.05f, 0.07f, 0.11f, 0.88f);
+    FontRenderer::DrawText("9.1.4 SURROUND UDP", x + 10.0f, y + 8.0f, 1.6f, 0.55f, 0.85f, 1.0f, 0.95f);
+
+    const auto levels = audio.GetChannelLevels();
+    const float bar_area_y = y + 26.0f;
+    const float bar_max_h = h - 44.0f;
+    const float slot_w = (w - 20.0f) / static_cast<float>(media::SpatialAudio::kNumChannels);
+    const float bar_w = std::max(6.0f, slot_w - 5.0f);
+
+    for (size_t i = 0; i < media::SpatialAudio::kNumChannels; ++i) {
+        float bx = x + 10.0f + static_cast<float>(i) * slot_w;
+        comp.DrawRect(bx, bar_area_y, bar_w, bar_max_h, 0.14f, 0.18f, 0.25f, 0.85f);
+
+        float lvl = std::clamp(levels[i], 0.0f, 1.0f);
+        float fill_h = bar_max_h * lvl;
+        float r = (lvl > 0.82f) ? 0.95f : ((lvl > 0.55f) ? 0.95f : 0.18f);
+        float g = (lvl > 0.82f) ? 0.25f : ((lvl > 0.55f) ? 0.82f : 0.88f);
+        float b = (lvl > 0.55f) ? 0.20f : 0.48f;
+        comp.DrawRect(bx, bar_area_y + (bar_max_h - fill_h), bar_w, fill_h, r, g, b, 0.95f);
+
+        FontRenderer::DrawText(media::SpatialAudio::kChannelLabels[i], bx, y + h - 14.0f, 1.2f, 0.78f, 0.84f, 0.92f, 0.90f);
+    }
+}
+
 void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
-                       const media::MediaEngine& media, int screen_w, int screen_h) {
+                       const media::MediaEngine& media, const media::SpatialAudio& audio,
+                       int screen_w, int screen_h) {
     const float sw = static_cast<float>(screen_w);
     const float sh = static_cast<float>(screen_h);
 
     if (media.IsFullscreen() && !media.ActiveUri().empty()) {
         comp.DrawVideoFrame(0.0f, 0.0f, sw, sh, 1.0f);
-        comp.DrawRect(0.0f, sh - 72.0f, sw, 72.0f, 0.02f, 0.03f, 0.05f, 0.78f);
+        comp.DrawRect(0.0f, sh - 96.0f, sw, 96.0f, 0.02f, 0.03f, 0.05f, 0.82f);
         std::string hud = std::string(media.IsPlaying() ? "PLAYING [" : "PAUSED [") +
-                          media.HardwareBackend() + "]: " + media.ActiveUri() +
-                          "   (F: PIP  SPACE: PAUSE  BACKSPACE: EXIT)";
-        FontRenderer::DrawText(hud, 40.0f, sh - 46.0f, 2.2f, 0.90f, 0.96f, 1.0f, 0.95f);
+                          media.HardwareBackend() + "]: " + media.ActiveUri();
+        FontRenderer::DrawText(hud, 40.0f, sh - 68.0f, 2.2f, 0.90f, 0.96f, 1.0f, 0.95f);
+        FontRenderer::DrawText("F: PIP   SPACE: PAUSE   BACKSPACE: EXIT", 40.0f, sh - 34.0f, 1.8f, 0.65f, 0.75f, 0.88f, 0.90f);
+        RenderSpatialVuMeters(comp, audio, sw - 430.0f, sh - 88.0f, 390.0f, 80.0f);
         return;
     }
 
-    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.3", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
+    FontRenderer::DrawText("BRIANSSOFTWARETVOS 0.4", 64.0f, 22.0f, 2.5f, 0.65f, 0.72f, 0.85f, 0.90f);
     std::string clock_str = FormattedLocalClock();
     float clock_w = FontRenderer::MeasureWidth(clock_str, 3.0f);
     FontRenderer::DrawText(clock_str, sw - 64.0f - clock_w, 20.0f, 3.0f, 0.95f, 0.97f, 1.0f, 0.95f);
@@ -79,9 +108,11 @@ void HomeShelf::Render(core::Compositor& comp, const core::FocusGrid& grid,
         comp.DrawVideoFrame(60.0f, hero_y, sw - 120.0f, hero_h, 0.55f);
     }
 
+    RenderSpatialVuMeters(comp, audio, sw - 470.0f, hero_y + 18.0f, 390.0f, 92.0f);
+
     if (current) {
-        FontRenderer::DrawText(current->title, 96.0f, hero_y + 36.0f, 5.5f, 1.0f, 1.0f, 1.0f, 1.0f);
-        FontRenderer::DrawText(current->subtitle, 96.0f, hero_y + 92.0f, 3.0f, 0.82f, 0.88f, 0.95f, 0.92f);
+        FontRenderer::DrawText(current->title, 96.0f, hero_y + 36.0f, 5.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+        FontRenderer::DrawText(current->subtitle, 96.0f, hero_y + 92.0f, 2.8f, 0.82f, 0.88f, 0.95f, 0.92f);
         FontRenderer::DrawText("URI: " + current->action_uri, 96.0f, hero_y + hero_h - 42.0f, 2.2f, 0.70f, 0.95f, 0.78f, 0.90f);
     }
 

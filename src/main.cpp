@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.3.0 (BriansFlix HLS + VideoToolbox)",
+        "BriansSoftwareTVOS v0.4.0 (BriansFlix HLS + VideoToolbox)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
@@ -61,6 +61,7 @@ int main(int argc, char** argv) {
                     case SDLK_BACKSPACE:
                         if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
                         else media_engine.Stop();
+    spatial_audio.Stop();
                         break;
                     case SDLK_f:
                         if (!media_engine.ActiveUri().empty()) {
@@ -92,12 +93,14 @@ int main(int argc, char** argv) {
         int w = 1280, h = 720;
         SDL_GL_GetDrawableSize(window, &w, &h);
         compositor.BeginFrame(w, h);
-        home_shelf.Render(compositor, focus_grid, media_engine, w, h);
+        spatial_audio.SetActivePlayback(media_engine.IsPlaying());
+        home_shelf.Render(compositor, focus_grid, media_engine, spatial_audio, w, h);
         compositor.EndFrame();
         SDL_GL_SwapWindow(window);
     }
 
     media_engine.Stop();
+    spatial_audio.Stop();
     SDL_GL_DeleteContext(gl_ctx);
     SDL_DestroyWindow(window);
     SDL_Quit();
