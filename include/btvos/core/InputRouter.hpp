@@ -21,6 +21,7 @@ enum class InputAction {
     VolumeUp,
     VolumeDown,
     CycleAudioOutput,
+    ToggleControlCenter,
     Quit
 };
 

@@ -160,6 +160,8 @@ InputAction DrmBackend::PollInput() {
                     case KEY_VOLUMEDOWN:
                     case KEY_MINUS:       return InputAction::VolumeDown;
                     case KEY_O:           return InputAction::CycleAudioOutput;
+                    case KEY_M:
+                    case KEY_MENU:        return InputAction::ToggleControlCenter;
                     case KEY_ESC:         return InputAction::Quit;
                     default:              break;
                 }

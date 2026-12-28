@@ -31,6 +31,26 @@ void DispatchAction(btvos::core::InputAction action,
         return;
     }
 
+    if (action == btvos::core::InputAction::ToggleControlCenter) {
+        home_shelf.ToggleControlCenter();
+        return;
+    }
+
+    if (home_shelf.IsControlCenterOpen()) {
+        btvos::core::NavDirection dir = btvos::core::NavDirection::Select;
+        if (action == btvos::core::InputAction::NavUp) dir = btvos::core::NavDirection::Up;
+        else if (action == btvos::core::InputAction::NavDown) dir = btvos::core::NavDirection::Down;
+        else if (action == btvos::core::InputAction::NavLeft) dir = btvos::core::NavDirection::Left;
+        else if (action == btvos::core::InputAction::NavRight) dir = btvos::core::NavDirection::Right;
+        else if (action == btvos::core::InputAction::Back || action == btvos::core::InputAction::Quit) dir = btvos::core::NavDirection::Back;
+        else if (action != btvos::core::InputAction::Select) return;
+
+        bool shutdown = false;
+        home_shelf.HandleControlCenterInput(dir, spatial_audio, shutdown);
+        if (shutdown) running = false;
+        return;
+    }
+
     switch (action) {
         case btvos::core::InputAction::Quit:
             if (home_shelf.CloseModalScreen()) return;
@@ -93,6 +113,7 @@ void DispatchAction(btvos::core::InputAction action,
                 }
             }
             break;
+        case btvos::core::InputAction::ToggleControlCenter:
         case btvos::core::InputAction::None:
             break;
     }
@@ -146,7 +167,7 @@ int main(int argc, char** argv) {
         int w = drm.Width();
         int h = drm.Height();
         compositor.BeginFrame(w, h);
-        spatial_audio.SetActivePlayback(media_engine.IsPlaying());
+        spatial_audio.SetActivePlayback(media_engine.IsPlaying() || spatial_audio.SweepChannel() >= 0);
         home_shelf.Render(compositor, focus_grid, media_engine, spatial_audio, w, h);
         compositor.EndFrame();
         drm.SwapBuffers();
@@ -159,7 +180,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.9.0 (Aerial 4K Telemetry Screensaver)",
+        "BriansSoftwareTVOS v1.0.0 (10-Foot Living Room OS)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
@@ -187,7 +208,7 @@ int main(int argc, char** argv) {
         int w = 1280, h = 720;
         SDL_GL_GetDrawableSize(window, &w, &h);
         compositor.BeginFrame(w, h);
-        spatial_audio.SetActivePlayback(media_engine.IsPlaying());
+        spatial_audio.SetActivePlayback(media_engine.IsPlaying() || spatial_audio.SweepChannel() >= 0);
         home_shelf.Render(compositor, focus_grid, media_engine, spatial_audio, w, h);
         compositor.EndFrame();
         SDL_GL_SwapWindow(window);

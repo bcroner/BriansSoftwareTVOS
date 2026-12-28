@@ -10,7 +10,7 @@
 
 namespace btvos::ui {
 
-enum class ActiveScreen { Home, Settings, MusicVisualizer, GameLauncher, Aerial };
+enum class ActiveScreen { Home, Settings, MusicVisualizer, GameLauncher, Aerial, FreeSpeechGuide };
 
 struct GameEntry {
     std::string id;
@@ -20,6 +20,15 @@ struct GameEntry {
     float r{0.2f}, g{0.4f}, b{0.8f};
 };
 
+struct BroadcastChannel {
+    std::string number;
+    std::string name;
+    std::string program;
+    std::string category;
+    std::string stream_uri;
+    float r{0.2f}, g{0.3f}, b{0.4f};
+};
+
 class HomeShelf {
 public:
     void ApplyConfig(const core::TvSettings& cfg, media::SpatialAudio& audio);
@@ -27,6 +36,9 @@ public:
 
     void PopulateDefaults(core::FocusGrid& grid);
     void OpenUri(const std::string& uri, media::MediaEngine& media, media::SpatialAudio& audio);
+    void ToggleControlCenter();
+    bool IsControlCenterOpen() const { return control_center_open_; }
+    bool HandleControlCenterInput(core::NavDirection dir, media::SpatialAudio& audio, bool& out_shutdown);
     bool HandleScreenInput(core::NavDirection dir, media::MediaEngine& media, media::SpatialAudio& audio);
     bool CloseModalScreen();
     bool NotifyUserActivity();
@@ -44,14 +56,22 @@ private:
                                float x, float y, float w, float h);
     void RenderAudioOverlay(core::Compositor& comp, const media::SpatialAudio& audio,
                             float screen_w, float screen_h);
+    void RenderControlCenter(core::Compositor& comp, const media::SpatialAudio& audio,
+                             float screen_w, float screen_h);
     void RenderSettingsScreen(core::Compositor& comp, const media::MediaEngine& media,
                               const media::SpatialAudio& audio, float sw, float sh);
     void RenderMusicVisualizer(core::Compositor& comp, const media::MediaEngine& media,
                                const media::SpatialAudio& audio, float sw, float sh);
     void RenderGameLauncher(core::Compositor& comp, float sw, float sh);
     void RenderAerialScreensaver(core::Compositor& comp, const media::SpatialAudio& audio, float sw, float sh);
+    void RenderFreeSpeechGuide(core::Compositor& comp, const media::MediaEngine& media,
+                               const media::SpatialAudio& audio, float sw, float sh);
 
     ActiveScreen active_screen_{ActiveScreen::Home};
+    bool control_center_open_{false};
+    size_t control_center_row_{0};
+    std::string network_status_{"CHECKING..."};
+
     float audio_overlay_timer_{0.0f};
     float anim_time_{0.0f};
     float idle_timer_{0.0f};
@@ -65,6 +85,9 @@ private:
     std::vector<GameEntry> games_;
     size_t selected_game_{0};
     std::string game_launch_status_;
+
+    std::vector<BroadcastChannel> channels_;
+    size_t selected_channel_{0};
 };
 
 } // namespace btvos::ui

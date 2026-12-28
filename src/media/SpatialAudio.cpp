@@ -32,6 +32,12 @@ void SpatialAudio::SetActivePlayback(bool active) {
     active_playback_.store(active);
 }
 
+void SpatialAudio::StartSpeakerSweep() {
+    sweep_channel_.store(0);
+    sweep_packets_left_.store(70);
+    std::cout << "[SpatialAudio] Starting 14-channel 9.1.4 speaker sweep test tone...\n";
+}
+
 void SpatialAudio::SetVolume(float vol) {
     volume_.store(std::clamp(vol, 0.0f, 1.0f));
 }
@@ -97,6 +103,20 @@ void SpatialAudio::StreamLoop() {
     double phase = 0.0;
 
     while (!stop_requested_.load()) {
+        int test_ch = sweep_channel_.load();
+        if (test_ch >= 0) {
+            uint32_t left = sweep_packets_left_.load();
+            if (left > 0) {
+                sweep_packets_left_.store(left - 1);
+            } else if (test_ch + 1 < static_cast<int>(kNumChannels)) {
+                sweep_channel_.store(test_ch + 1);
+                sweep_packets_left_.store(70);
+            } else {
+                sweep_channel_.store(-1);
+                test_ch = -1;
+            }
+        }
+
         bool playing = active_playback_.load();
         float gain = volume_.load();
         size_t active_channels = (layout_ == ChannelLayout::Stereo_2_0) ? 2 :
@@ -107,7 +127,12 @@ void SpatialAudio::StreamLoop() {
             phase += 0.025;
             for (size_t ch = 0; ch < kNumChannels; ++ch) {
                 float sample = 0.0f;
-                if (playing && ch < active_channels) {
+                if (test_ch >= 0) {
+                    if (static_cast<int>(ch) == test_ch) {
+                        double freq = (ch == 3) ? 0.28 : 1.85;
+                        sample = static_cast<float>(std::sin(phase * freq) * 0.92 * gain);
+                    }
+                } else if (playing && ch < active_channels) {
                     double ch_offset = static_cast<double>(ch) * 0.45;
                     double env = 0.55 + 0.45 * std::sin(phase * 0.17 + ch_offset);
                     double wave = std::sin(phase * (1.0 + 0.12 * ch) + ch_offset);

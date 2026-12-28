@@ -40,6 +40,7 @@ public:
     void SetLayout(ChannelLayout layout);
     void BindWirelessSurroundTarget(const std::string& endpoint, const std::string& host = "127.0.0.1", uint16_t port = 9140);
     void SetActivePlayback(bool active);
+    void StartSpeakerSweep();
     void SetVolume(float vol);
     void AdjustVolume(float delta);
     void SetOutputIndex(size_t idx);
@@ -47,6 +48,7 @@ public:
     void Stop();
 
     float Volume() const { return volume_.load(); }
+    int SweepChannel() const { return sweep_channel_.load(); }
     size_t ActiveOutputIndex() const { return active_output_idx_.load(); }
     const AudioOutputDevice& ActiveOutput() const;
     const std::array<AudioOutputDevice, 3>& Outputs() const { return outputs_; }
@@ -61,6 +63,8 @@ private:
     std::array<AudioOutputDevice, 3> outputs_;
     std::atomic<size_t> active_output_idx_{0};
     std::atomic<float> volume_{0.75f};
+    std::atomic<int> sweep_channel_{-1};
+    std::atomic<uint32_t> sweep_packets_left_{0};
 
     ChannelLayout layout_{ChannelLayout::Atmos_9_1_4};
     std::string wireless_endpoint_{"btvos-surround://9.1.4-living-room"};

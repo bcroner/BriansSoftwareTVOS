@@ -56,6 +56,7 @@ InputAction InputRouter::TranslateEvent(const SDL_Event& ev) {
             case SDLK_PLUS:         return InputAction::VolumeUp;
             case SDLK_MINUS:        return InputAction::VolumeDown;
             case SDLK_o:            return InputAction::CycleAudioOutput;
+            case SDLK_m:            return InputAction::ToggleControlCenter;
             default:                return InputAction::None;
         }
     }
@@ -72,6 +73,8 @@ InputAction InputRouter::TranslateEvent(const SDL_Event& ev) {
             case SDL_CONTROLLER_BUTTON_START:        return InputAction::PlayPause;
             case SDL_CONTROLLER_BUTTON_X:            return InputAction::ToggleFullscreen;
             case SDL_CONTROLLER_BUTTON_Y:            return InputAction::CycleAudioOutput;
+            case SDL_CONTROLLER_BUTTON_GUIDE:
+            case SDL_CONTROLLER_BUTTON_BACK:         return InputAction::ToggleControlCenter;
             case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return InputAction::VolumeDown;
             case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:return InputAction::VolumeUp;
             default:                                 return InputAction::None;
