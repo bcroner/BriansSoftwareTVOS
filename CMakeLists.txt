@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BriansSoftwareTVOS VERSION 0.1.0 LANGUAGES CXX)
+project(BriansSoftwareTVOS VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ add_executable(btvos_shell
     src/core/FocusGrid.cpp
     src/media/MediaEngine.cpp
     src/media/SpatialAudio.cpp
+    src/ui/FontRenderer.cpp
     src/ui/HomeShelf.cpp
 )
 

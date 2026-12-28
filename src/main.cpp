@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v0.1.0 (10-Foot Shell Preview)",
+        "BriansSoftwareTVOS v0.2.0 (10-Foot Shell Preview)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1280, 720,
         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
         int w = 1280, h = 720;
         SDL_GL_GetDrawableSize(window, &w, &h);
         compositor.BeginFrame(w, h);
-        home_shelf.Render(compositor, focus_grid, w, h);
+        home_shelf.Render(compositor, focus_grid, media_engine, w, h);
         compositor.EndFrame();
         SDL_GL_SwapWindow(window);
     }
