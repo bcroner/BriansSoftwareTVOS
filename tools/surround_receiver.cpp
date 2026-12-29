@@ -88,6 +88,8 @@ struct ZoneDspState {
     std::atomic<float> trim_lfe{1.0f};
 };
 
+
+
 void SendZoneHeartbeat(int sock, const std::string& mcast_group, uint16_t rx_port,
                        std::string_view room_name, const ZoneDspState& dsp) {
     ZoneHeartbeatPacket hb{};
@@ -109,7 +111,6 @@ void SendZoneHeartbeat(int sock, const std::string& mcast_group, uint16_t rx_por
     }
     ::sendto(sock, &hb, sizeof(hb), 0, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
 }
-
 
 std::string SanitizeZoneId(std::string_view raw) {
     std::string clean;
