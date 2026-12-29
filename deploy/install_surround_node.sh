@@ -8,6 +8,11 @@ MCAST_GROUP="${3:-239.255.9.14}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+if [ "$(uname -s)" != "Linux" ]; then
+    echo "This systemd installer is for Debian/Ubuntu Linux. On macOS, use ./deploy/install_macos_surround_node.sh or ./build/btvos_shell."
+    exit 1
+fi
+
 if [ "$(id -u)" -ne 0 ]; then
     echo "Run with sudo: sudo ./deploy/install_surround_node.sh <ZoneName> [Port] [MulticastGroup]"
     exit 1
