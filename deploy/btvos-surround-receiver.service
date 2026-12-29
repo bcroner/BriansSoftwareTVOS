@@ -1,0 +1,16 @@
+[Unit]
+Description=BriansWirelessSurroundSound 9.1.4 Zone Receiver
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/btvos-surround-receiver
+ExecStart=/usr/local/bin/btvos-surround-receiver ${BTVOS_PORT} ${BTVOS_MCAST_GROUP} ${BTVOS_ZONE_NAME}
+Restart=always
+RestartSec=2
+SupplementaryGroups=audio
+Environment=HOME=/var/lib/btvos
+
+[Install]
+WantedBy=multi-user.target
