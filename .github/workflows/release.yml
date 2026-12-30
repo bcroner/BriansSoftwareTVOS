@@ -13,6 +13,8 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Install dependencies
         run: brew install sdl2 ffmpeg pkg-config cmake ninja
       - name: Configure & Build
@@ -34,6 +36,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Install DRM/KMS, GBM/EGL & ALSA dependencies
         run: |
           sudo apt-get update

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BriansSoftwareTVOS VERSION 0.6.0 LANGUAGES CXX)
+project(BriansSoftwareTVOS VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,15 @@ else()
     list(APPEND BTVOS_SOURCES src/core/InputRouter.cpp)
 endif()
 
+add_library(btvos_net STATIC
+    deps/BriansSoftwareNet/src/bs_net.c
+    src/net/TvosNetBridge.cpp
+)
+target_include_directories(btvos_net PUBLIC
+    include
+    deps/BriansSoftwareNet/include
+)
+
 add_executable(btvos_shell ${BTVOS_SOURCES})
 target_include_directories(btvos_shell PRIVATE include)
 
@@ -47,10 +56,10 @@ if(BTVOS_TARGET_DRM)
     target_compile_definitions(btvos_shell PRIVATE BTVOS_DRM_BACKEND=1)
     target_include_directories(btvos_shell PRIVATE ${DRM_INCLUDE_DIRS})
     target_link_directories(btvos_shell PRIVATE ${DRM_LIBRARY_DIRS})
-    target_link_libraries(btvos_shell PRIVATE ${DRM_LIBRARIES} OpenGL::GL pthread)
+    target_link_libraries(btvos_shell PRIVATE btvos_net ${DRM_LIBRARIES} OpenGL::GL pthread)
 else()
     target_include_directories(btvos_shell PRIVATE ${SDL2_INCLUDE_DIRS})
-    target_link_libraries(btvos_shell PRIVATE ${SDL2_LIBRARIES} OpenGL::GL pthread)
+    target_link_libraries(btvos_shell PRIVATE btvos_net ${SDL2_LIBRARIES} OpenGL::GL pthread)
 endif()
 
 add_executable(btvos-surround-receiver tools/surround_receiver.cpp)
