@@ -28,7 +28,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --verbose
 
   build-linux:
     strategy:
@@ -58,7 +58,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=${{ matrix.drm }}
           cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --verbose
 
   boot-image:
     runs-on: ubuntu-24.04

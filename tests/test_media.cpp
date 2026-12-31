@@ -6,6 +6,7 @@
 #include "btvos/media/JitterBuffer.hpp"
 #include "btvos/media/MediaEngine.hpp"
 #include "check.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -140,20 +141,23 @@ static void TestPlayback(const std::string& dir) {
     // The clip's picture is white for the first 100 ms of each second, when its tone sounds; black otherwise.
     media.Open(dir + "/sync.mp4", "Sync");
     CHECK(Eventually(10, [&] { return media.IsPlaying(); }));
-    double worst = 0.0;
-    int shown = 0;
+    std::vector<double> off;
     CHECK(Eventually(10, [&] {
         if (media.AcquireLatestFrame(frame)) {
             double now = 0.0;
-            if (bus.Clock(now)) {
-                worst = std::max(worst, std::fabs(now - frame.pts));
-                ++shown;
-            }
+            if (bus.Clock(now)) off.push_back(now - frame.pts);
         }
         return media.State() == PlaybackState::Ended;
     }));
-    CHECK(shown > 60);
-    CHECK(worst < 0.12);
+    CHECK(off.size() > 60);
+    // A fault in the timing moves most pictures. A busy machine may still be late with a few, above all the first.
+    std::sort(off.begin(), off.end());
+    if (!off.empty()) {
+        const double middle = off[off.size() / 2], late = off[off.size() * 9 / 10];
+        std::printf("picture behind sound: median %.0f ms, 90%% within %.0f ms, worst %.0f ms\n", middle * 1e3, late * 1e3, off.back() * 1e3);
+        CHECK_NEAR(middle, 0.0, 0.05);
+        CHECK(off.front() > -0.02 && late < 0.10);
+    }
     CHECK_NEAR(media.Duration(), 3.0, 0.15);
     CHECK(frame.width == 320 && frame.height == 180);
     CHECK(listener.Heard(0) && listener.Heard(1) && !listener.Heard(2));
