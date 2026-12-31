@@ -31,19 +31,18 @@ done
 
 if [ -z "${BIN_SRC}" ]; then
     echo "btvos-surround-receiver binary not found. Building with CMake..."
-    cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build-drm" -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON
+    cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build-drm" -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON -DBTVOS_BUILD_TESTS=OFF
     cmake --build "${ROOT_DIR}/build-drm" --target btvos-surround-receiver -j
     BIN_SRC="${ROOT_DIR}/build-drm/btvos-surround-receiver"
 fi
 
 install -m 0755 "${BIN_SRC}" /usr/local/bin/btvos-surround-receiver
-mkdir -p /var/lib/btvos/.config/btvos
-chmod -R 0755 /var/lib/btvos
+install -d -m 0755 /var/lib/btvos /var/lib/btvos/.config /var/lib/btvos/.config/btvos
 
 cat << EOF > /etc/default/btvos-surround-receiver
 BTVOS_PORT=${PORT}
 BTVOS_MCAST_GROUP=${MCAST_GROUP}
-BTVOS_ZONE_NAME=${ZONE_NAME}
+BTVOS_ZONE_NAME="${ZONE_NAME}"
 EOF
 
 install -m 0644 "${SCRIPT_DIR}/btvos-surround-receiver.service" /etc/systemd/system/btvos-surround-receiver.service

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include "TvosNetBridge.hpp"
 #include "btvos/core/Compositor.hpp"
 #include "btvos/core/ConfigStore.hpp"
 #include "btvos/core/FocusGrid.hpp"
@@ -13,217 +14,180 @@
 #include <SDL.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
-#include <vector>
+#include <thread>
 
 namespace {
 
-void DispatchAction(btvos::core::InputAction action,
-                    btvos::core::FocusGrid& focus_grid,
-                    btvos::media::MediaEngine& media_engine,
-                    btvos::media::SpatialAudio& spatial_audio,
-                    btvos::ui::HomeShelf& home_shelf,
-                    bool& running) {
-    if (action == btvos::core::InputAction::None) return;
+using namespace btvos;
 
-    if (home_shelf.NotifyUserActivity()) {
-        return;
+volatile std::sig_atomic_t g_stop = 0;
+void OnSignal(int) { g_stop = 1; }
+
+struct Shell {
+    core::FocusGrid grid;
+    media::SpatialAudio audio;
+    media::MediaEngine media{audio.Bus()}; // after audio, so that it is gone before the bus is
+    ui::HomeShelf home{grid, media, audio};
+    core::Compositor comp;
+    media::VideoFrame frame;
+    std::chrono::steady_clock::time_point last{std::chrono::steady_clock::now()};
+
+    void Frame(int width, int height) {
+        const auto now = std::chrono::steady_clock::now();
+        // After a stall (a game, a closed lid) carry on from here instead of leaping ahead.
+        const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.25f);
+        last = now;
+        media.SetMaxFrameSize(width, height);
+        comp.BeginFrame(width, height);
+        home.ServeRemote();
+        home.Update(dt, comp.Width());
+        if (media.AcquireLatestFrame(frame)) comp.UploadVideoFrame(frame.rgba.data(), frame.width, frame.height, frame.aspect);
+        else if (!media.HasMedia() || media.State() == media::PlaybackState::Opening) comp.DropVideoFrame();
+        home.Render(comp);
+        comp.EndFrame();
     }
+};
 
-    if (action == btvos::core::InputAction::ToggleControlCenter) {
-        home_shelf.ToggleControlCenter();
-        return;
+#ifdef BTVOS_DRM_BACKEND
+int RunScreen(Shell& shell) {
+    static constexpr int kModes[core::kDisplayModeCount][2] = {{0, 0}, {1920, 1080}, {1280, 720}};
+    core::DrmBackend drm;
+    const int* want = kModes[shell.home.DisplayMode()];
+    if (!drm.Initialize(want[0], want[1])) return 1;
+    int failures = 0;
+    while (!g_stop) {
+        if (shell.home.GameRunning()) {
+            drm.Suspend();
+            while (shell.home.GameRunning() && !g_stop) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                shell.home.ServeRemote(); // only to say that a game is running
+                shell.home.Update(0.1f, shell.comp.Width());
+            }
+            drm.Resume();
+        }
+        for (core::InputAction act; (act = drm.PollInput()) != core::InputAction::None;) {
+            shell.home.Handle(act); // there is no desktop to go back to, so only "Turn off" leaves
+            if (shell.home.GameRunning()) break;
+        }
+        if (shell.home.ShutdownRequested()) break;
+        shell.Frame(drm.Width(), drm.Height());
+        if (drm.SwapBuffers()) {
+            failures = 0;
+        } else {
+            if (++failures == 100) std::cerr << "[TVOS] The screen is not accepting frames\n";
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
     }
+    return 0;
+}
+#else
+void ApplyDisplayMode(SDL_Window* window, size_t mode) {
+    SDL_SetWindowFullscreen(window, mode == 0 ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (mode == 0) return;
+    SDL_SetWindowSize(window, mode == 1 ? 1920 : 1280, mode == 1 ? 1080 : 720);
+    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
 
-    if (home_shelf.IsControlCenterOpen()) {
-        btvos::core::NavDirection dir = btvos::core::NavDirection::Select;
-        if (action == btvos::core::InputAction::NavUp) dir = btvos::core::NavDirection::Up;
-        else if (action == btvos::core::InputAction::NavDown) dir = btvos::core::NavDirection::Down;
-        else if (action == btvos::core::InputAction::NavLeft) dir = btvos::core::NavDirection::Left;
-        else if (action == btvos::core::InputAction::NavRight) dir = btvos::core::NavDirection::Right;
-        else if (action == btvos::core::InputAction::Back || action == btvos::core::InputAction::Quit) dir = btvos::core::NavDirection::Back;
-        else if (action != btvos::core::InputAction::Select) return;
-
-        bool shutdown = false;
-        home_shelf.HandleControlCenterInput(dir, spatial_audio, shutdown);
-        if (shutdown) running = false;
-        return;
+int RunScreen(Shell& shell) {
+    SDL_Window* window = SDL_CreateWindow("BriansSoftwareTVOS " BTVOS_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                          1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    SDL_GLContext gl = window ? SDL_GL_CreateContext(window) : nullptr;
+    if (!gl) {
+        std::cerr << "[TVOS] No OpenGL window: " << SDL_GetError() << "\n";
+        if (window) SDL_DestroyWindow(window);
+        return 1;
     }
-
-    switch (action) {
-        case btvos::core::InputAction::Quit:
-            if (home_shelf.CloseModalScreen()) return;
-            if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
-            else running = false;
-            break;
-        case btvos::core::InputAction::Back:
-            if (home_shelf.CloseModalScreen()) return;
-            if (media_engine.IsFullscreen()) media_engine.SetFullscreen(false);
-            else media_engine.Stop();
-            break;
-        case btvos::core::InputAction::ToggleFullscreen:
-            if (!media_engine.ActiveUri().empty()) {
-                media_engine.SetFullscreen(!media_engine.IsFullscreen());
+    const bool vsync = SDL_GL_SetSwapInterval(1) == 0;
+    size_t mode = core::kDefaultDisplayMode;
+    {
+        core::InputRouter input;
+        bool running = true;
+        while (running && !g_stop) {
+            const auto started = std::chrono::steady_clock::now();
+            if (shell.home.DisplayMode() != mode) ApplyDisplayMode(window, mode = shell.home.DisplayMode());
+            SDL_Event ev;
+            while (running && SDL_PollEvent(&ev)) {
+                const core::InputAction action = input.TranslateEvent(ev);
+                // Controllers reach us even while a game is in front.
+                if (shell.home.GameRunning() && action != core::InputAction::Quit) continue;
+                running = shell.home.Handle(action);
             }
-            break;
-        case btvos::core::InputAction::NavUp:
-            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Up, media_engine, spatial_audio)) {
-                focus_grid.HandleInput(btvos::core::NavDirection::Up);
-            }
-            break;
-        case btvos::core::InputAction::NavDown:
-            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Down, media_engine, spatial_audio)) {
-                focus_grid.HandleInput(btvos::core::NavDirection::Down);
-            }
-            break;
-        case btvos::core::InputAction::NavLeft:
-            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Left, media_engine, spatial_audio)) {
-                focus_grid.HandleInput(btvos::core::NavDirection::Left);
-            }
-            break;
-        case btvos::core::InputAction::NavRight:
-            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Right, media_engine, spatial_audio)) {
-                focus_grid.HandleInput(btvos::core::NavDirection::Right);
-            }
-            break;
-        case btvos::core::InputAction::PlayPause:
-            media_engine.TogglePlayPause();
-            break;
-        case btvos::core::InputAction::VolumeUp:
-            spatial_audio.AdjustVolume(0.05f);
-            home_shelf.PersistConfig(spatial_audio);
-            home_shelf.TriggerAudioOverlay();
-            break;
-        case btvos::core::InputAction::VolumeDown:
-            spatial_audio.AdjustVolume(-0.05f);
-            home_shelf.PersistConfig(spatial_audio);
-            home_shelf.TriggerAudioOverlay();
-            break;
-        case btvos::core::InputAction::CycleAudioOutput:
-            spatial_audio.CycleOutputDevice();
-            home_shelf.PersistConfig(spatial_audio);
-            home_shelf.TriggerAudioOverlay();
-            break;
-        case btvos::core::InputAction::Select:
-            if (!home_shelf.HandleScreenInput(btvos::core::NavDirection::Select, media_engine, spatial_audio)) {
-                if (const auto* item = focus_grid.CurrentItem()) {
-                    std::cout << "[Shell] Selected: " << item->title << "\n";
-                    home_shelf.OpenUri(item->action_uri, media_engine, spatial_audio);
-                }
-            }
-            break;
-        case btvos::core::InputAction::Refresh:
-            home_shelf.HandleScreenInput(btvos::core::NavDirection::Refresh, media_engine, spatial_audio);
-            break;
-        case btvos::core::InputAction::ToggleControlCenter:
-        case btvos::core::InputAction::None:
-            break;
+            int w = 0, h = 0;
+            SDL_GL_GetDrawableSize(window, &w, &h);
+            shell.Frame(w, h);
+            if (shell.home.ShutdownRequested()) running = false; // chosen from the watch
+            SDL_GL_SwapWindow(window);
+            // Hidden windows and some drivers do not wait for the screen.
+            const bool hidden = SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
+            if (!vsync || hidden) std::this_thread::sleep_until(started + std::chrono::milliseconds(hidden ? 50 : 16));
+        }
     }
+    SDL_GL_DeleteContext(gl);
+    SDL_DestroyWindow(window);
+    return 0;
+}
+#endif
+
+int Usage(const char* name, int code) {
+    (code ? std::cerr : std::cout)
+        << "Usage: " << name << " [--open URI] [--version] [--help]\n"
+        << "  --open URI   start with a stream or file playing, or on a screen:\n"
+        << "               bmusic://home  bfsp://feed  bgame://launcher  btvos://settings  btvos://aerial\n";
+    return code;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
-
-    btvos::core::Compositor compositor;
-    btvos::core::FocusGrid focus_grid;
-    btvos::media::MediaEngine media_engine;
-    btvos::media::SpatialAudio spatial_audio;
-    btvos::ui::HomeShelf home_shelf;
-
-    auto saved_cfg = btvos::core::ConfigStore::Load();
-    home_shelf.ApplyConfig(saved_cfg, spatial_audio);
-    home_shelf.PopulateDefaults(focus_grid);
-
-    std::vector<uint8_t> upload_rgba;
-    int upload_w = 0;
-    int upload_h = 0;
-    bool running = true;
-    auto last_time = std::chrono::steady_clock::now();
-
-#ifdef BTVOS_DRM_BACKEND
-    btvos::core::DrmBackend drm;
-    if (!drm.Initialize("/dev/dri/card0")) {
-        std::cerr << "[TVOS] DRM/KMS initialization failed.\n";
-        return 1;
-    }
-
-    while (running) {
-        auto now = std::chrono::steady_clock::now();
-        float dt = std::chrono::duration<float>(now - last_time).count();
-        last_time = now;
-
-        btvos::core::InputAction act = btvos::core::InputAction::None;
-        while ((act = drm.PollInput()) != btvos::core::InputAction::None) {
-            DispatchAction(act, focus_grid, media_engine, spatial_audio, home_shelf, running);
+    std::string open;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--version") {
+            std::cout << "BriansSoftwareTVOS " BTVOS_VERSION "\n";
+            return 0;
         }
-
-        focus_grid.Update(dt);
-        home_shelf.Update(dt, media_engine.IsFullscreen() && media_engine.IsPlaying());
-        if (media_engine.AcquireLatestFrame(upload_rgba, upload_w, upload_h)) {
-            compositor.UploadVideoFrame(upload_rgba.data(), upload_w, upload_h);
-        }
-
-        int w = drm.Width();
-        int h = drm.Height();
-        compositor.BeginFrame(w, h);
-        spatial_audio.SetActivePlayback(media_engine.IsPlaying() || spatial_audio.SweepChannel() >= 0);
-        home_shelf.Render(compositor, focus_grid, media_engine, spatial_audio, w, h);
-        compositor.EndFrame();
-        drm.SwapBuffers();
+        if (arg == "--help" || arg == "-h") return Usage(argv[0], 0);
+        if (arg == "--open" && i + 1 < argc) open = argv[++i];
+        else return Usage(argv[0], 2);
     }
-    drm.Shutdown();
-#else
+    std::signal(SIGINT, OnSignal);
+    std::signal(SIGTERM, OnSignal);
+    std::signal(SIGPIPE, SIG_IGN);
+
+#ifndef BTVOS_DRM_BACKEND
+    // SDL starts and stops while there is only one thread.
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
-        std::cerr << "SDL_Init failed: " << SDL_GetError() << "\n";
+        std::cerr << "[TVOS] SDL: " << SDL_GetError() << "\n";
         return 1;
     }
-
-    SDL_Window* window = SDL_CreateWindow(
-        "BriansSoftwareTVOS v1.0.0 (10-Foot Living Room OS)",
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        1280, 720,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
-    );
-    SDL_GLContext gl_ctx = SDL_GL_CreateContext(window);
-    SDL_GL_SetSwapInterval(1);
-    btvos::core::InputRouter input_router;
-
-    while (running) {
-        auto now = std::chrono::steady_clock::now();
-        float dt = std::chrono::duration<float>(now - last_time).count();
-        last_time = now;
-
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            DispatchAction(input_router.TranslateEvent(ev), focus_grid, media_engine, spatial_audio, home_shelf, running);
-        }
-
-        focus_grid.Update(dt);
-        home_shelf.Update(dt, media_engine.IsFullscreen() && media_engine.IsPlaying());
-        if (media_engine.AcquireLatestFrame(upload_rgba, upload_w, upload_h)) {
-            compositor.UploadVideoFrame(upload_rgba.data(), upload_w, upload_h);
-        }
-
-        int w = 1280, h = 720;
-        SDL_GL_GetDrawableSize(window, &w, &h);
-        compositor.BeginFrame(w, h);
-        spatial_audio.SetActivePlayback(media_engine.IsPlaying() || spatial_audio.SweepChannel() >= 0);
-        home_shelf.Render(compositor, focus_grid, media_engine, spatial_audio, w, h);
-        compositor.EndFrame();
-        SDL_GL_SwapWindow(window);
+    SDL_InitSubSystem(SDL_INIT_AUDIO); // without sound hardware, the network outputs still work
+#endif
+    net_bridge_init();
+    int code;
+    bool turn_off;
+    {
+        Shell shell;
+        shell.home.ApplyConfig(core::ConfigStore::Load());
+        if (!open.empty()) shell.home.OpenUri(open);
+        code = RunScreen(shell);
+        turn_off = shell.home.ShutdownRequested();
+        shell.home.PersistConfig();
+        shell.media.Stop();
+        shell.audio.Stop();
     }
-
-    SDL_GL_DeleteContext(gl_ctx);
-    SDL_DestroyWindow(window);
+    net_bridge_shutdown();
+#ifndef BTVOS_DRM_BACKEND
     SDL_Quit();
 #endif
-
-    home_shelf.PersistConfig(spatial_audio);
-    media_engine.Stop();
-    spatial_audio.Stop();
-    return 0;
+    // On a set-top box the service sets this, for example to "systemctl poweroff".
+    if (const char* command = std::getenv("BTVOS_POWER_CMD"); turn_off && command && *command) {
+        if (std::system(command) != 0) std::cerr << "[TVOS] Failed: " << command << "\n";
+    }
+    return code;
 }

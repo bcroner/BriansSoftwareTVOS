@@ -3,26 +3,43 @@ name: Build BriansSoftwareTVOS
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-macos:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install dependencies
-        run: brew install sdl2 ffmpeg pkg-config cmake ninja
+        run: brew install sdl2 ffmpeg openssl@3 pkg-config cmake ninja
       - name: Configure & Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --verbose
 
-  build-linux-sdl2:
-    runs-on: ubuntu-latest
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: sdl2, drm: 'OFF' }
+          - { name: drm-kms, drm: 'ON' }
+    name: build-linux-${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,23 +47,32 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev libgl1-mesa-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config cmake ninja-build
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config ffmpeg shellcheck \
+            libsdl2-dev libdrm-dev libgbm-dev libegl-dev libgl1-mesa-dev libasound2-dev libssl-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - name: Check scripts
+        run: shellcheck deploy/*.sh scripts/*.sh tests/*.sh
       - name: Configure & Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=${{ matrix.drm }}
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --verbose
 
-  build-linux-drm-kms:
-    runs-on: ubuntu-latest
+  boot-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Install DRM/KMS & GBM/EGL dependencies
+      - name: Install QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdrm-dev libgbm-dev libegl-dev libgl1-mesa-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config cmake ninja-build
-      - name: Configure & Build Bare-Metal DRM Backend
-        run: |
-          cmake -S . -B build-drm -G Ninja -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON
-          cmake --build build-drm -j
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          sudo chmod 666 /dev/kvm || true
+      - name: Build the bootable image
+        run: ./scripts/build_tvos_image.sh amd64
+      - name: Boot it
+        run: ./tests/boot_image.sh build-appliance

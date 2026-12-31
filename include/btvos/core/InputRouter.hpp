@@ -22,8 +22,12 @@ enum class InputAction {
     VolumeDown,
     CycleAudioOutput,
     ToggleControlCenter,
+    SeekForward,
+    SeekBack,
+    Stop,
     Refresh,
-    Quit
+    Escape,   // Back, and out of the shell when there is nothing left to go back from
+    Quit      // the window was closed
 };
 
 #ifndef BTVOS_DRM_BACKEND
@@ -35,7 +39,8 @@ public:
     InputAction TranslateEvent(const SDL_Event& ev);
 
 private:
-    void OpenConnectedControllers();
+    void OpenController(int device_index);
+    void CloseController(SDL_JoystickID id);
 
     std::vector<SDL_GameController*> controllers_;
     bool touch_active_{false};

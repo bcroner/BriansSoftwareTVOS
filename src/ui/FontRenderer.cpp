@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "btvos/ui/FontRenderer.hpp"
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl.h>
 #else
 #include <GL/gl.h>
@@ -13,8 +16,32 @@ namespace {
 
 struct Glyph { char ch; uint8_t rows[7]; };
 
-constexpr Glyph kFont[] = {
+constexpr Glyph kGlyphs[] = {
     {' ', {0x00,0x00,0x00,0x00,0x00,0x00,0x00}},
+    {'!', {0x04,0x04,0x04,0x04,0x04,0x00,0x04}},
+    {'"', {0x0A,0x0A,0x0A,0x00,0x00,0x00,0x00}},
+    {'#', {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}},
+    {'$', {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}},
+    {'%', {0x18,0x19,0x02,0x04,0x08,0x13,0x03}},
+    {'\'', {0x04,0x04,0x08,0x00,0x00,0x00,0x00}},
+    {'*', {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}},
+    {',', {0x00,0x00,0x00,0x00,0x0C,0x04,0x08}},
+    {';', {0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08}},
+    {'<', {0x02,0x04,0x08,0x10,0x08,0x04,0x02}},
+    {'=', {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}},
+    {'>', {0x08,0x04,0x02,0x01,0x02,0x04,0x08}},
+    {'?', {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}},
+    {'@', {0x0E,0x11,0x01,0x0D,0x15,0x15,0x0E}},
+    {'[', {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}},
+    {'\\', {0x10,0x08,0x04,0x02,0x01,0x00,0x00}},
+    {']', {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}},
+    {'^', {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}},
+    {'_', {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}},
+    {'`', {0x08,0x04,0x02,0x00,0x00,0x00,0x00}},
+    {'{', {0x02,0x04,0x04,0x08,0x04,0x04,0x02}},
+    {'|', {0x04,0x04,0x04,0x04,0x04,0x04,0x04}},
+    {'}', {0x08,0x04,0x04,0x02,0x04,0x04,0x08}},
+    {'~', {0x00,0x00,0x08,0x15,0x02,0x00,0x00}},
     {'-', {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}},
     {'.', {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}},
     {':', {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}},
@@ -45,8 +72,8 @@ constexpr Glyph kFont[] = {
     {'J', {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}},
     {'K', {0x11,0x12,0x14,0x18,0x14,0x12,0x11}},
     {'L', {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}},
-    {'M', {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}}
-   ,{'N', {0x11,0x19,0x15,0x13,0x11,0x11,0x11}},
+    {'M', {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}},
+    {'N', {0x11,0x19,0x15,0x13,0x11,0x11,0x11}},
     {'O', {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}},
     {'P', {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}},
     {'Q', {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}},
@@ -61,40 +88,94 @@ constexpr Glyph kFont[] = {
     {'Z', {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}}
 };
 
-const uint8_t* LookupGlyph(char raw) {
-    char c = static_cast<char>(std::toupper(static_cast<unsigned char>(raw)));
-    for (const auto& g : kFont) {
-        if (g.ch == c) return g.rows;
-    }
-    return kFont[0].rows;
+const uint8_t* LookupGlyph(char c) {
+    static const auto table = [] {
+        std::array<const uint8_t*, 128> t{};
+        t.fill(kGlyphs[0].rows);
+        for (const auto& g : kGlyphs) t[static_cast<size_t>(g.ch)] = g.rows;
+        return t;
+    }();
+    const auto i = static_cast<unsigned char>(c);
+    return table[i < 128 ? i : '?'];
 }
+
+// U+00C0 to U+017F without their accents.
+constexpr std::string_view kLatin =
+    "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTSaaaaaaaceeeeiiiidnooooo/ouuuuyty"
+    "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL"
+    "lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
 
 } // namespace
 
+std::string FontRenderer::Fold(std::string_view in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size();) {
+        const auto c = static_cast<unsigned char>(in[i]);
+        uint32_t cp = c;
+        size_t len = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 0;
+        if (len == 0 || i + len > in.size()) {
+            out.push_back('?');
+            ++i;
+            continue;
+        }
+        if (len > 1) {
+            cp = c & (0x7Fu >> len);
+            for (size_t k = 1; k < len; ++k) cp = cp << 6 | (static_cast<unsigned char>(in[i + k]) & 0x3Fu);
+        }
+        i += len;
+        if (cp == '\r') continue;
+        if (cp < 0x20 || cp == 0xA0) out.push_back(' ');
+        else if (cp < 0x7F) out.push_back(static_cast<char>(std::toupper(static_cast<int>(cp))));
+        else if (cp >= 0xC0 && cp < 0xC0 + kLatin.size()) out.push_back(static_cast<char>(std::toupper(kLatin[cp - 0xC0])));
+        else if (cp >= 0x2018 && cp <= 0x201B) out.push_back('\'');
+        else if (cp >= 0x201C && cp <= 0x201F) out.push_back('"');
+        else if (cp >= 0x2010 && cp <= 0x2015) out.push_back('-');
+        else if (cp == 0x2026) out += "...";
+        else if (cp == 0x2022 || cp == 0xB7) out.push_back('*');
+        else if (cp == 0x200B || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F)) continue; // nothing to see
+        else out.push_back('?');
+    }
+    return out;
+}
+
 float FontRenderer::MeasureWidth(std::string_view text, float scale) {
-    return static_cast<float>(text.size()) * (6.0f * scale);
+    const size_t n = Fold(text).size();
+    return n == 0 ? 0.0f : (static_cast<float>(n) * 6.0f - 1.0f) * scale;
+}
+
+std::string FontRenderer::Fit(std::string_view text, float scale, float max_width) {
+    std::string s = Fold(text);
+    const auto room = static_cast<size_t>(std::max(0.0f, (max_width / scale + 1.0f) / 6.0f));
+    if (s.size() <= room) return s;
+    if (room <= 3) return s.substr(0, room);
+    s.resize(room - 3);
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s + "...";
 }
 
 void FontRenderer::DrawText(std::string_view text, float x, float y, float scale,
                             float r, float g, float b, float a) {
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4f(r, g, b, a);
     glBegin(GL_QUADS);
-
     float cursor_x = x;
-    for (char ch : text) {
+    for (char ch : Fold(text)) {
         const uint8_t* rows = LookupGlyph(ch);
         for (int row = 0; row < 7; ++row) {
-            for (int col = 0; col < 5; ++col) {
-                if (rows[row] & (1 << (4 - col))) {
-                    float px = cursor_x + static_cast<float>(col) * scale;
-                    float py = y + static_cast<float>(row) * scale;
+            for (int col = 0; col < 5;) {
+                // Neighbouring dots are drawn as one bar, which leaves no hairlines when scaled.
+                int run = 0;
+                while (col + run < 5 && (rows[row] & (1 << (4 - col - run)))) ++run;
+                if (run > 0) {
+                    const float px = cursor_x + static_cast<float>(col) * scale;
+                    const float py = y + static_cast<float>(row) * scale;
+                    const float pw = static_cast<float>(run) * scale;
                     glVertex2f(px, py);
-                    glVertex2f(px + scale, py);
-                    glVertex2f(px + scale, py + scale);
+                    glVertex2f(px + pw, py);
+                    glVertex2f(px + pw, py + scale);
                     glVertex2f(px, py + scale);
                 }
+                col += run + 1;
             }
         }
         cursor_x += 6.0f * scale;

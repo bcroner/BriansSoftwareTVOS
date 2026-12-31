@@ -17,8 +17,7 @@ fi
 BIN_SRC=""
 for candidate in \
     "${ROOT_DIR}/btvos_shell" \
-    "${ROOT_DIR}/build-drm/btvos_shell" \
-    "${ROOT_DIR}/build/btvos_shell"; do
+    "${ROOT_DIR}/build-drm/btvos_shell"; do
     if [ -x "${candidate}" ]; then
         BIN_SRC="${candidate}"
         break
@@ -27,14 +26,13 @@ done
 
 if [ -z "${BIN_SRC}" ]; then
     echo "btvos_shell binary not found. Building bare-metal DRM/KMS target..."
-    cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build-drm" -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON
+    cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build-drm" -DCMAKE_BUILD_TYPE=Release -DBTVOS_TARGET_DRM=ON -DBTVOS_BUILD_TESTS=OFF
     cmake --build "${ROOT_DIR}/build-drm" --target btvos_shell -j
     BIN_SRC="${ROOT_DIR}/build-drm/btvos_shell"
 fi
 
 install -m 0755 "${BIN_SRC}" /usr/local/bin/btvos_shell
-mkdir -p /var/lib/btvos/.config/btvos
-chmod -R 0755 /var/lib/btvos
+install -d -m 0755 /var/lib/btvos /var/lib/btvos/.config /var/lib/btvos/.config/btvos
 
 install -m 0644 "${SCRIPT_DIR}/btvos-shell.service" /etc/systemd/system/btvos-shell.service
 systemctl daemon-reload
@@ -42,4 +40,6 @@ systemctl disable getty@tty1.service 2>/dev/null || true
 systemctl enable --now btvos-shell.service
 
 echo "Installed and started btvos-shell.service on /dev/tty1 (DRM/KMS mode)."
+echo "Settings: /var/lib/btvos/.config/btvos/settings.conf (stop the service before editing)"
+echo "Undo: systemctl disable --now btvos-shell && systemctl enable --now getty@tty1"
 systemctl status btvos-shell.service --no-pager
