@@ -1,60 +1,78 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "btvos/core/InputRouter.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
 namespace btvos::core {
 
-InputRouter::InputRouter() {
-    OpenConnectedControllers();
-}
+// SDL announces controllers that are already plugged in as "added", so there is nothing to look for here.
+InputRouter::InputRouter() = default;
 
 InputRouter::~InputRouter() {
-    for (auto* gc : controllers_) {
-        if (gc) SDL_GameControllerClose(gc);
-    }
-    controllers_.clear();
+    for (auto* gc : controllers_) SDL_GameControllerClose(gc);
 }
 
-void InputRouter::OpenConnectedControllers() {
-    int count = SDL_NumJoysticks();
-    for (int i = 0; i < count; ++i) {
-        if (SDL_IsGameController(i)) {
-            if (SDL_GameController* gc = SDL_GameControllerOpen(i)) {
-                controllers_.push_back(gc);
-                std::cout << "[InputRouter] Connected controller: " << SDL_GameControllerName(gc) << "\n";
-            }
-        }
+void InputRouter::OpenController(int device_index) {
+    if (!SDL_IsGameController(device_index)) return;
+    SDL_GameController* gc = SDL_GameControllerOpen(device_index);
+    if (!gc) return;
+    if (std::find(controllers_.begin(), controllers_.end(), gc) != controllers_.end()) {
+        SDL_GameControllerClose(gc); // opened twice; give back the extra reference
+        return;
     }
+    controllers_.push_back(gc);
+    const char* name = SDL_GameControllerName(gc);
+    std::cout << "[InputRouter] Controller connected: " << (name ? name : "unnamed") << "\n";
+}
+
+void InputRouter::CloseController(SDL_JoystickID id) {
+    std::erase_if(controllers_, [&](SDL_GameController* gc) {
+        if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gc)) != id) return false;
+        SDL_GameControllerClose(gc);
+        return true;
+    });
+    stick_neutral_x_ = stick_neutral_y_ = true;
+    touch_active_ = false;
 }
 
 InputAction InputRouter::TranslateEvent(const SDL_Event& ev) {
     if (ev.type == SDL_QUIT) return InputAction::Quit;
-
     if (ev.type == SDL_CONTROLLERDEVICEADDED) {
-        if (SDL_IsGameController(ev.cdevice.which)) {
-            if (SDL_GameController* gc = SDL_GameControllerOpen(ev.cdevice.which)) {
-                controllers_.push_back(gc);
-                std::cout << "[InputRouter] Hot-plugged controller: " << SDL_GameControllerName(gc) << "\n";
-            }
-        }
+        OpenController(ev.cdevice.which);
+        return InputAction::None;
+    }
+    if (ev.type == SDL_CONTROLLERDEVICEREMOVED) {
+        CloseController(ev.cdevice.which);
         return InputAction::None;
     }
 
     if (ev.type == SDL_KEYDOWN) {
-        switch (ev.key.keysym.sym) {
-            case SDLK_ESCAPE:       return InputAction::Quit;
-            case SDLK_BACKSPACE:    return InputAction::Back;
+        switch (ev.key.keysym.sym) { // held down, these repeat
             case SDLK_UP:           return InputAction::NavUp;
             case SDLK_DOWN:         return InputAction::NavDown;
             case SDLK_LEFT:         return InputAction::NavLeft;
             case SDLK_RIGHT:        return InputAction::NavRight;
-            case SDLK_RETURN:       return InputAction::Select;
-            case SDLK_SPACE:        return InputAction::PlayPause;
-            case SDLK_f:            return InputAction::ToggleFullscreen;
             case SDLK_EQUALS:
-            case SDLK_PLUS:         return InputAction::VolumeUp;
-            case SDLK_MINUS:        return InputAction::VolumeDown;
+            case SDLK_PLUS:
+            case SDLK_KP_PLUS:      return InputAction::VolumeUp;
+            case SDLK_MINUS:
+            case SDLK_KP_MINUS:     return InputAction::VolumeDown;
+            default:                break;
+        }
+        if (ev.key.repeat) return InputAction::None;
+        switch (ev.key.keysym.sym) {
+            case SDLK_ESCAPE:       return InputAction::Escape;
+            case SDLK_BACKSPACE:
+            case SDLK_AC_BACK:      return InputAction::Back;
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:     return InputAction::Select;
+            case SDLK_SPACE:
+            case SDLK_AUDIOPLAY:    return InputAction::PlayPause;
+            case SDLK_AUDIOSTOP:    return InputAction::Stop;
+            case SDLK_AUDIONEXT:    return InputAction::SeekForward;
+            case SDLK_AUDIOPREV:    return InputAction::SeekBack;
+            case SDLK_f:            return InputAction::ToggleFullscreen;
             case SDLK_o:            return InputAction::CycleAudioOutput;
             case SDLK_m:            return InputAction::ToggleControlCenter;
             case SDLK_r:            return InputAction::Refresh;

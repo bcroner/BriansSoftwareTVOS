@@ -1,51 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #ifdef BTVOS_DRM_BACKEND
 #include "btvos/core/DrmBackend.hpp"
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <iostream>
 #include <linux/input.h>
-#include <sys/select.h>
+#include <poll.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
+#include <vector>
 
 namespace btvos::core {
 namespace {
 
 struct DrmFb {
     int fd;
-    uint32_t fb_id;
+    uint32_t id;
 };
 
-void DrmFbDestroyCallback(gbm_bo* bo, void* data) {
-    (void)bo;
+void DestroyFb(gbm_bo*, void* data) {
     auto* fb = static_cast<DrmFb*>(data);
-    if (fb) {
-        if (fb->fb_id) drmModeRmFB(fb->fd, fb->fb_id);
-        delete fb;
-    }
+    if (!fb) return;
+    drmModeRmFB(fb->fd, fb->id);
+    delete fb;
 }
 
-uint32_t GetOrCreateFb(int drm_fd, gbm_bo* bo) {
-    if (void* existing = gbm_bo_get_user_data(bo)) {
-        return static_cast<DrmFb*>(existing)->fb_id;
-    }
-    uint32_t w = gbm_bo_get_width(bo);
-    uint32_t h = gbm_bo_get_height(bo);
-    uint32_t stride = gbm_bo_get_stride(bo);
-    uint32_t handle = gbm_bo_get_handle(bo).u32;
-
-    uint32_t fb_id = 0;
-    if (drmModeAddFB(drm_fd, w, h, 24, 32, stride, handle, &fb_id) != 0) {
-        return 0;
-    }
-    auto* fb = new DrmFb{drm_fd, fb_id};
-    gbm_bo_set_user_data(bo, fb, DrmFbDestroyCallback);
-    return fb_id;
+uint32_t FramebufferFor(int drm_fd, gbm_bo* bo) {
+    if (void* have = gbm_bo_get_user_data(bo)) return static_cast<DrmFb*>(have)->id;
+    const uint32_t handles[4] = {gbm_bo_get_handle(bo).u32, 0, 0, 0};
+    const uint32_t strides[4] = {gbm_bo_get_stride(bo), 0, 0, 0};
+    const uint32_t offsets[4] = {0, 0, 0, 0};
+    uint32_t id = 0;
+    if (drmModeAddFB2(drm_fd, gbm_bo_get_width(bo), gbm_bo_get_height(bo), GBM_FORMAT_XRGB8888,
+                      handles, strides, offsets, &id, 0) != 0) return 0;
+    gbm_bo_set_user_data(bo, new DrmFb{drm_fd, id}, DestroyFb);
+    return id;
 }
 
-void PageFlipHandler(int fd, unsigned int frame, unsigned int sec, unsigned int usec, void* data) {
-    (void)fd; (void)frame; (void)sec; (void)usec;
-    *static_cast<int*>(data) = 0;
+void OnPageFlip(int, unsigned int, unsigned int, unsigned int, void* data) {
+    *static_cast<bool*>(data) = false;
+}
+
+bool HasBit(const unsigned long* bits, int bit) {
+    constexpr int kWord = 8 * sizeof(unsigned long);
+    return (bits[bit / kWord] >> (bit % kWord)) & 1UL;
 }
 
 } // namespace
@@ -54,155 +55,229 @@ DrmBackend::~DrmBackend() {
     Shutdown();
 }
 
-bool DrmBackend::Initialize(const char* card_path) {
-    drm_fd_ = ::open(card_path, O_RDWR | O_CLOEXEC);
+bool DrmBackend::Initialize(int want_width, int want_height) {
+    for (int i = 0; i < 8; ++i) {
+        const std::string path = "/dev/dri/card" + std::to_string(i);
+        if (::access(path.c_str(), F_OK) != 0) continue;
+        if (OpenCard(path, want_width, want_height) && StartEgl()) {
+            ScanInputDevices();
+            std::cout << "[DrmBackend] " << path << " " << mode_.hdisplay << "x" << mode_.vdisplay << "@" << mode_.vrefresh << "Hz\n";
+            return true;
+        }
+        Shutdown();
+    }
+    std::cerr << "[DrmBackend] No graphics card with a connected screen under /dev/dri\n";
+    return false;
+}
+
+bool DrmBackend::OpenCard(const std::string& path, int want_width, int want_height) {
+    drm_fd_ = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
     if (drm_fd_ < 0) {
-        std::cerr << "[DrmBackend] Failed to open " << card_path << "\n";
+        std::cerr << "[DrmBackend] " << path << ": " << std::strerror(errno) << "\n";
         return false;
     }
-
     drmModeRes* res = drmModeGetResources(drm_fd_);
-    if (!res) return false;
+    if (!res) return false; // a render-only card
 
     drmModeConnector* conn = nullptr;
-    for (int i = 0; i < res->count_connectors; ++i) {
+    for (int i = 0; i < res->count_connectors && !conn; ++i) {
         conn = drmModeGetConnector(drm_fd_, res->connectors[i]);
-        if (conn && conn->connection == DRM_MODE_CONNECTED && conn->count_modes > 0) {
-            break;
+        if (conn && (conn->connection != DRM_MODE_CONNECTED || conn->count_modes == 0)) {
+            drmModeFreeConnector(conn);
+            conn = nullptr;
         }
-        if (conn) drmModeFreeConnector(conn);
-        conn = nullptr;
     }
-    if (!conn) {
-        drmModeFreeResources(res);
-        return false;
-    }
+    if (conn) {
+        conn_id_ = conn->connector_id;
+        mode_ = conn->modes[0];
+        for (int i = 0; i < conn->count_modes; ++i) {
+            if (conn->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+                mode_ = conn->modes[i];
+                break;
+            }
+        }
+        // The asked-for size at its highest refresh rate, when the screen has it.
+        const drmModeModeInfo* best = nullptr;
+        for (int i = 0; i < conn->count_modes; ++i) {
+            const drmModeModeInfo& m = conn->modes[i];
+            if (m.hdisplay != want_width || m.vdisplay != want_height || (m.flags & DRM_MODE_FLAG_INTERLACE)) continue;
+            if (!best || m.vrefresh > best->vrefresh) best = &m;
+        }
+        if (best) mode_ = *best;
 
-    conn_id_ = conn->connector_id;
-    mode_ = conn->modes[0];
-
-    drmModeEncoder* enc = conn->encoder_id ? drmModeGetEncoder(drm_fd_, conn->encoder_id) : nullptr;
-    if (enc && enc->crtc_id) {
-        crtc_id_ = enc->crtc_id;
-    } else if (res->count_crtcs > 0) {
-        crtc_id_ = res->crtcs[0];
+        crtc_id_ = 0;
+        if (drmModeEncoder* enc = conn->encoder_id ? drmModeGetEncoder(drm_fd_, conn->encoder_id) : nullptr) {
+            crtc_id_ = enc->crtc_id;
+            drmModeFreeEncoder(enc);
+        }
+        for (int e = 0; e < conn->count_encoders && crtc_id_ == 0; ++e) {
+            drmModeEncoder* enc = drmModeGetEncoder(drm_fd_, conn->encoders[e]);
+            if (!enc) continue;
+            for (int c = 0; c < res->count_crtcs && crtc_id_ == 0; ++c) {
+                if (enc->possible_crtcs & (1u << c)) crtc_id_ = res->crtcs[c];
+            }
+            drmModeFreeEncoder(enc);
+        }
+        drmModeFreeConnector(conn);
     }
-    if (enc) drmModeFreeEncoder(enc);
-    drmModeFreeConnector(conn);
     drmModeFreeResources(res);
-
+    if (crtc_id_ == 0) return false;
     saved_crtc_ = drmModeGetCrtc(drm_fd_, crtc_id_);
-    gbm_dev_ = gbm_create_device(drm_fd_);
-    gbm_surf_ = gbm_surface_create(gbm_dev_, mode_.hdisplay, mode_.vdisplay,
-                                   GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
-
-    egl_display_ = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(gbm_dev_));
-    eglInitialize(egl_display_, nullptr, nullptr);
-    eglBindAPI(EGL_OPENGL_API);
-
-    const EGLint cfg_attribs[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-        EGL_NONE
-    };
-    EGLConfig cfg{};
-    EGLint num_cfg = 0;
-    eglChooseConfig(egl_display_, cfg_attribs, &cfg, 1, &num_cfg);
-
-    egl_context_ = eglCreateContext(egl_display_, cfg, EGL_NO_CONTEXT, nullptr);
-    egl_surface_ = eglCreateWindowSurface(egl_display_, cfg, reinterpret_cast<EGLNativeWindowType>(gbm_surf_), nullptr);
-    eglMakeCurrent(egl_display_, egl_surface_, egl_surface_, egl_context_);
-
-    OpenEvdevDevices();
-    std::cout << "[DrmBackend] KMS mode active: " << mode_.hdisplay << "x" << mode_.vdisplay << "@" << mode_.vrefresh << "Hz\n";
+    need_modeset_ = true;
     return true;
 }
 
-void DrmBackend::OpenEvdevDevices() {
+bool DrmBackend::StartEgl() {
+    gbm_dev_ = gbm_create_device(drm_fd_);
+    if (!gbm_dev_) return false;
+    gbm_surf_ = gbm_surface_create(gbm_dev_, mode_.hdisplay, mode_.vdisplay, GBM_FORMAT_XRGB8888,
+                                   GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+    if (!gbm_surf_) return false;
+
+    egl_display_ = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(gbm_dev_));
+    if (egl_display_ == EGL_NO_DISPLAY || !eglInitialize(egl_display_, nullptr, nullptr) || !eglBindAPI(EGL_OPENGL_API)) {
+        std::cerr << "[DrmBackend] EGL did not start: 0x" << std::hex << eglGetError() << std::dec << "\n";
+        return false;
+    }
+    const EGLint wanted[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+                             EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+    EGLint count = 0;
+    eglChooseConfig(egl_display_, wanted, nullptr, 0, &count);
+    std::vector<EGLConfig> configs(static_cast<size_t>(std::max(count, 0)));
+    eglChooseConfig(egl_display_, wanted, configs.data(), count, &count);
+    // The first match may be a 10-bit or alpha format, which would not fit the surface made above.
+    EGLConfig config = nullptr;
+    for (EGLConfig c : configs) {
+        EGLint visual = 0;
+        if (eglGetConfigAttrib(egl_display_, c, EGL_NATIVE_VISUAL_ID, &visual) && visual == GBM_FORMAT_XRGB8888) {
+            config = c;
+            break;
+        }
+    }
+    if (!config) {
+        std::cerr << "[DrmBackend] No XRGB8888 configuration\n";
+        return false;
+    }
+    egl_context_ = eglCreateContext(egl_display_, config, EGL_NO_CONTEXT, nullptr);
+    egl_surface_ = eglCreateWindowSurface(egl_display_, config, reinterpret_cast<EGLNativeWindowType>(gbm_surf_), nullptr);
+    if (egl_context_ == EGL_NO_CONTEXT || egl_surface_ == EGL_NO_SURFACE ||
+        !eglMakeCurrent(egl_display_, egl_surface_, egl_surface_, egl_context_)) {
+        std::cerr << "[DrmBackend] No OpenGL context: 0x" << std::hex << eglGetError() << std::dec << "\n";
+        return false;
+    }
+    return true;
+}
+
+// Looks for remotes, keyboards and gamepads that have appeared since last time.
+void DrmBackend::ScanInputDevices() {
+    next_scan_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     DIR* dir = ::opendir("/dev/input");
     if (!dir) return;
-    while (dirent* ent = ::readdir(dir)) {
-        if (std::string_view(ent->d_name).rfind("event", 0) == 0) {
-            std::string path = std::string("/dev/input/") + ent->d_name;
-            int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-            if (fd >= 0) evdev_fds_.push_back(fd);
+    while (const dirent* ent = ::readdir(dir)) {
+        const std::string name = ent->d_name;
+        if (name.rfind("event", 0) != 0 || inputs_.count(name)) continue;
+        InputDevice dev;
+        dev.fd = ::open(("/dev/input/" + name).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (dev.fd < 0) continue;
+        // Only a gamepad's X and Y are a stick; on a touchpad they are where the finger is.
+        unsigned long keys[KEY_MAX / (8 * sizeof(unsigned long)) + 1]{};
+        if (::ioctl(dev.fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && HasBit(keys, BTN_GAMEPAD)) {
+            for (int axis : {ABS_X, ABS_Y}) {
+                input_absinfo info{};
+                if (::ioctl(dev.fd, EVIOCGABS(axis), &info) >= 0) dev.translator.SetStickRange(axis, info.minimum, info.maximum);
+            }
         }
+        // Keeps key presses from also reaching the text console underneath.
+        ::ioctl(dev.fd, EVIOCGRAB, 1);
+        inputs_.emplace(name, dev);
     }
     ::closedir(dir);
 }
 
+void DrmBackend::CloseInputDevices() {
+    for (auto& [name, dev] : inputs_) ::close(dev.fd);
+    inputs_.clear();
+}
+
 InputAction DrmBackend::PollInput() {
-    input_event ev{};
-    for (int fd : evdev_fds_) {
-        while (::read(fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
-            if (ev.type == EV_KEY && ev.value == 1) {
-                switch (ev.code) {
-                    case KEY_UP:
-                    case BTN_DPAD_UP:     return InputAction::NavUp;
-                    case KEY_DOWN:
-                    case BTN_DPAD_DOWN:   return InputAction::NavDown;
-                    case KEY_LEFT:
-                    case BTN_DPAD_LEFT:   return InputAction::NavLeft;
-                    case KEY_RIGHT:
-                    case BTN_DPAD_RIGHT:  return InputAction::NavRight;
-                    case KEY_ENTER:
-                    case BTN_SOUTH:       return InputAction::Select;
-                    case KEY_BACKSPACE:
-                    case BTN_EAST:        return InputAction::Back;
-                    case KEY_SPACE:
-                    case KEY_PLAYPAUSE:   return InputAction::PlayPause;
-                    case KEY_F:           return InputAction::ToggleFullscreen;
-                    case KEY_VOLUMEUP:
-                    case KEY_EQUAL:       return InputAction::VolumeUp;
-                    case KEY_VOLUMEDOWN:
-                    case KEY_MINUS:       return InputAction::VolumeDown;
-                    case KEY_O:           return InputAction::CycleAudioOutput;
-                    case KEY_M:
-                    case KEY_MENU:        return InputAction::ToggleControlCenter;
-                    case KEY_ESC:         return InputAction::Quit;
-                    default:              break;
-                }
-            }
+    if (suspended_) return InputAction::None;
+    if (std::chrono::steady_clock::now() >= next_scan_) ScanInputDevices();
+    for (auto it = inputs_.begin(); it != inputs_.end();) {
+        input_event ev{};
+        ssize_t n;
+        while ((n = ::read(it->second.fd, &ev, sizeof(ev))) == static_cast<ssize_t>(sizeof(ev))) {
+            const InputAction action = it->second.translator.Translate(ev.type, ev.code, ev.value);
+            if (action != InputAction::None) return action;
+        }
+        if (n < 0 && errno == ENODEV) { // unplugged
+            ::close(it->second.fd);
+            it = inputs_.erase(it);
+        } else {
+            ++it;
         }
     }
     return InputAction::None;
 }
 
-void DrmBackend::SwapBuffers() {
-    eglSwapBuffers(egl_display_, egl_surface_);
-    gbm_bo* next_bo = gbm_surface_lock_front_buffer(gbm_surf_);
-    uint32_t fb_id = GetOrCreateFb(drm_fd_, next_bo);
-
-    if (!prev_bo_) {
-        drmModeSetCrtc(drm_fd_, crtc_id_, fb_id, 0, 0, &conn_id_, 1, &mode_);
-    } else {
-        int waiting = 1;
-        drmModePageFlip(drm_fd_, crtc_id_, fb_id, DRM_MODE_PAGE_FLIP_EVENT, &waiting);
-        drmEventContext ev_ctx{};
-        ev_ctx.version = 2;
-        ev_ctx.page_flip_handler = PageFlipHandler;
-        while (waiting) {
-            fd_set fds;
-            FD_ZERO(&fds);
-            FD_SET(drm_fd_, &fds);
-            ::select(drm_fd_ + 1, &fds, nullptr, nullptr, nullptr);
-            drmHandleEvent(drm_fd_, &ev_ctx);
+bool DrmBackend::SwapBuffers() {
+    if (suspended_ || !eglSwapBuffers(egl_display_, egl_surface_)) return false;
+    gbm_bo* bo = gbm_surface_lock_front_buffer(gbm_surf_);
+    if (!bo) return false;
+    const uint32_t fb = FramebufferFor(drm_fd_, bo);
+    bool ok = false;
+    if (fb && need_modeset_) {
+        ok = drmModeSetCrtc(drm_fd_, crtc_id_, fb, 0, 0, &conn_id_, 1, &mode_) == 0;
+        if (!ok) std::cerr << "[DrmBackend] Setting the mode failed: " << std::strerror(errno) << "\n";
+        need_modeset_ = !ok;
+    } else if (fb) {
+        flip_pending_ = true;
+        ok = drmModePageFlip(drm_fd_, crtc_id_, fb, DRM_MODE_PAGE_FLIP_EVENT, &flip_pending_) == 0;
+        if (!ok) need_modeset_ = true; // the screen was reconfigured under us
+        drmEventContext events{};
+        events.version = 2;
+        events.page_flip_handler = OnPageFlip;
+        const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (ok && flip_pending_) {
+            pollfd p{drm_fd_, POLLIN, 0};
+            if (::poll(&p, 1, 100) > 0) drmHandleEvent(drm_fd_, &events);
+            else if (std::chrono::steady_clock::now() > give_up) {
+                std::cerr << "[DrmBackend] The screen stopped answering\n";
+                need_modeset_ = true;
+                break;
+            }
         }
-        gbm_surface_release_buffer(gbm_surf_, prev_bo_);
     }
-    prev_bo_ = next_bo;
-    prev_fb_ = fb_id;
+    if (!ok) {
+        gbm_surface_release_buffer(gbm_surf_, bo);
+        return false;
+    }
+    if (shown_bo_) gbm_surface_release_buffer(gbm_surf_, shown_bo_);
+    shown_bo_ = bo;
+    return true;
+}
+
+void DrmBackend::Suspend() {
+    if (suspended_) return;
+    suspended_ = true;
+    CloseInputDevices();
+    drmDropMaster(drm_fd_);
+}
+
+void DrmBackend::Resume() {
+    if (!suspended_) return;
+    suspended_ = false;
+    need_modeset_ = true;
+    if (drmSetMaster(drm_fd_) != 0) std::cerr << "[DrmBackend] Cannot take the screen back: " << std::strerror(errno) << "\n";
+    ScanInputDevices();
 }
 
 void DrmBackend::Shutdown() {
-    for (int fd : evdev_fds_) ::close(fd);
-    evdev_fds_.clear();
-    if (saved_crtc_ && drm_fd_ >= 0) {
-        drmModeSetCrtc(drm_fd_, saved_crtc_->crtc_id, saved_crtc_->buffer_id,
-                       saved_crtc_->x, saved_crtc_->y, &conn_id_, 1, &saved_crtc_->mode);
+    CloseInputDevices();
+    if (saved_crtc_) {
+        if (!need_modeset_) {
+            drmModeSetCrtc(drm_fd_, saved_crtc_->crtc_id, saved_crtc_->buffer_id, saved_crtc_->x, saved_crtc_->y,
+                           &conn_id_, 1, &saved_crtc_->mode);
+        }
         drmModeFreeCrtc(saved_crtc_);
         saved_crtc_ = nullptr;
     }
@@ -210,12 +285,20 @@ void DrmBackend::Shutdown() {
         eglMakeCurrent(egl_display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (egl_surface_ != EGL_NO_SURFACE) eglDestroySurface(egl_display_, egl_surface_);
         if (egl_context_ != EGL_NO_CONTEXT) eglDestroyContext(egl_display_, egl_context_);
-        eglTerminate(egl_display_);
-        egl_display_ = EGL_NO_DISPLAY;
     }
-    if (gbm_surf_) { gbm_surface_destroy(gbm_surf_); gbm_surf_ = nullptr; }
-    if (gbm_dev_) { gbm_device_destroy(gbm_dev_); gbm_dev_ = nullptr; }
-    if (drm_fd_ >= 0) { ::close(drm_fd_); drm_fd_ = -1; }
+    if (shown_bo_) gbm_surface_release_buffer(gbm_surf_, shown_bo_);
+    shown_bo_ = nullptr;
+    if (gbm_surf_) gbm_surface_destroy(gbm_surf_);
+    gbm_surf_ = nullptr;
+    if (egl_display_ != EGL_NO_DISPLAY) eglTerminate(egl_display_);
+    egl_display_ = EGL_NO_DISPLAY;
+    egl_context_ = EGL_NO_CONTEXT;
+    egl_surface_ = EGL_NO_SURFACE;
+    if (gbm_dev_) gbm_device_destroy(gbm_dev_);
+    gbm_dev_ = nullptr;
+    if (drm_fd_ >= 0) ::close(drm_fd_);
+    drm_fd_ = -1;
+    crtc_id_ = 0;
 }
 
 } // namespace btvos::core
