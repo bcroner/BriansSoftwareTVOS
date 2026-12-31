@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.0
+
+- A watch running BriansSoftwareWatchOS can be the remote, once Settings allows it.
+
 ## 1.5.0
 
 **Works now, and did not before**

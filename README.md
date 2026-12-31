@@ -77,6 +77,12 @@ psychotown | Psycho Town | Open world | /opt/bge/BriansGamePlayer | /opt/games/p
 
 Media keys and TV remotes that act as keyboards work too. On a desktop, Esc goes back and then closes the shell.
 
+## A watch as the remote
+
+[BriansSoftwareWatchOS](https://github.com/bcroner/BriansSoftwareWatchOS) has a TV Remote app. On the TV, open Settings and turn on **Watch as a remote**; then open TV Remote on the watch. It finds the TV by itself, and shows what is playing.
+
+There is no password: while this is on, anyone on your local network could work the TV. It uses UDP port 5556, and answers only private (home network) addresses. In `settings.conf` it is `watch_remote=1`.
+
 ## Sound
 
 Choose the output with O:
@@ -146,7 +152,7 @@ This makes a kernel (`vmlinuz`) and a root file system (`btvos-initramfs.cpio.gz
 | `tools` | The surround receiver |
 | `tests` | `ctest --test-dir build`. `boot_image.sh` starts the image in QEMU. |
 
-To release: change the version in `CMakeLists.txt`, describe it in `CHANGELOG.md`, and push a tag such as `v1.5.0`.
+To release: change the version in `CMakeLists.txt`, describe it in `CHANGELOG.md`, and push a tag such as `v1.6.0`.
 
 ## License
 
