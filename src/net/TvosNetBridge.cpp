@@ -9,8 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
-#include <random>
 #include <netdb.h>
+#include <poll.h>
 #include <string>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -30,72 +30,28 @@ int g_nic = -1;
 uint8_t g_mac[6]{};
 std::string g_describe = "SYSTEM STACK";
 
-// Two things BriansSoftwareNet's TCP leaves out are done here, on the way past:
-//  - It sends every request from port 49152, and a server refuses a port it has just finished with. Each request
-//    goes out from a port of its own instead.
-//  - It takes segments as they come. One that is repeated or out of turn is held back; the server sends it again.
-constexpr uint16_t kLibraryPort = 49152;
-uint16_t g_port = kLibraryPort;
-uint32_t g_expected = 0; // sequence number of the next byte from the server
-
-uint16_t get16(const uint8_t* p) { return static_cast<uint16_t>(p[0] << 8 | p[1]); }
-uint32_t get32(const uint8_t* p) { return static_cast<uint32_t>(get16(p)) << 16 | get16(p + 2); }
-void put16(uint8_t* p, uint16_t v) {
-    p[0] = static_cast<uint8_t>(v >> 8);
-    p[1] = static_cast<uint8_t>(v);
-}
-
-// The TCP header, or null when the frame is not whole IPv4 TCP with the plain headers the library reads.
-uint8_t* tcp_of(uint8_t* frame, size_t len) {
-    return len >= 54 && get16(frame + 12) == 0x0800 && frame[14] == 0x45 && frame[23] == 6 &&
-           len >= 14u + get16(frame + 16) ? frame + 34 : nullptr;
-}
-
-void readdress(uint8_t* tcp) {
-    // One's-complement update of the checksum for the changed port.
-    uint32_t sum = static_cast<uint16_t>(~get16(tcp + 16)) + static_cast<uint32_t>(static_cast<uint16_t>(~get16(tcp))) + g_port;
-    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
-    put16(tcp, g_port);
-    put16(tcp + 16, static_cast<uint16_t>(~sum));
-}
-
-// Whether the library should see this frame.
-bool admit(uint8_t* frame, size_t len) {
-    uint8_t* tcp = tcp_of(frame, len);
-    if (!tcp) return true;
-    if (get16(tcp + 2) != g_port) return false;
-    const uint32_t seq = get32(tcp + 4);
-    const int payload = get16(frame + 16) - 20 - (tcp[12] >> 4) * 4;
-    if (payload < 0) return false;
-    const bool syn = tcp[13] & 0x02;
-    if (syn) g_expected = seq + 1;
-    else if ((payload > 0 || (tcp[13] & 0x01)) && seq != g_expected) return false;
-    else g_expected += static_cast<uint32_t>(payload);
-    put16(tcp + 2, kLibraryPort);
-    return true;
-}
-
 int nic_send(const void* frame, uint32_t len) {
     uint8_t out[1600]{};
     if (len > sizeof(out)) return -1;
     std::memcpy(out, frame, len);
-    if (uint8_t* tcp = tcp_of(out, len); tcp && get16(tcp) == kLibraryPort) readdress(tcp);
     // 60 bytes is Ethernet's shortest frame.
     return ::send(g_nic, out, len < 60 ? 60 : len, 0) > 0 ? static_cast<int>(len) : -1;
 }
 
-// BriansSoftwareNet waits by counting calls: 400 thousand for ARP, 800 thousand for DHCP, 30 to 40 million for DNS
-// and HTTP. A computer gets through the short counts in a tenth of a second, before a router has answered, so
-// each empty call takes at least this long.
-std::chrono::nanoseconds g_empty_call{0};
-
+// The library keeps asking until a frame arrives or its own time limit passes, so an empty call rests for up to a
+// millisecond rather than spinning.
 int nic_recv(void* out, uint32_t max_len) {
-    const auto until = std::chrono::steady_clock::now() + g_empty_call;
-    do {
-        const ssize_t n = ::recv(g_nic, out, max_len, MSG_DONTWAIT);
-        if (n > 0 && admit(static_cast<uint8_t*>(out), static_cast<size_t>(n))) return static_cast<int>(n);
-    } while (std::chrono::steady_clock::now() < until);
-    return 0;
+    ssize_t n = ::recv(g_nic, out, max_len, MSG_DONTWAIT);
+    if (n <= 0) {
+        pollfd p{g_nic, POLLIN, 0};
+        if (::poll(&p, 1, 1) > 0) n = ::recv(g_nic, out, max_len, MSG_DONTWAIT);
+    }
+    return n > 0 ? static_cast<int>(n) : 0;
+}
+
+uint32_t now_ms() {
+    using namespace std::chrono;
+    return static_cast<uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 
 void nic_mac(uint8_t mac[6]) { std::memcpy(mac, g_mac, 6); }
@@ -140,10 +96,8 @@ bool net_bridge_init() {
         return false;
     }
     std::lock_guard<std::mutex> lock(g_raw_mutex);
-    const bs_net_nic_ops_t ops{nic_send, nic_recv, nic_mac, nic_log};
-    g_empty_call = std::chrono::microseconds(5); // four seconds for DHCP
-    for (int attempt = 0; attempt < 3 && !bs_net_get_config()->dhcp_bound; ++attempt) bs_net_init(&ops);
-    g_empty_call = std::chrono::nanoseconds(300); // about ten seconds for DNS and HTTP
+    const bs_net_nic_ops_t ops{nic_send, nic_recv, nic_mac, nic_log, now_ms};
+    bs_net_init(&ops);
     if (!bs_net_get_config()->dhcp_bound) {
         std::fprintf(stderr, "[NetBridge] No DHCP answer on %s. Using the system stack.\n", name);
         ::close(g_nic);
@@ -189,11 +143,8 @@ bool net_nslookup(const char* hostname, char* out_ip, size_t out_size) {
 }
 
 int net_http_get_raw(const char* host, const char* path, char* out, int max_out) {
-    // The library builds its request in a 512-byte buffer without checking.
-    if (!net_bridge_is_raw() || std::strlen(host) + std::strlen(path) > 400) return -1;
+    if (!net_bridge_is_raw()) return -1;
     std::lock_guard<std::mutex> lock(g_raw_mutex);
-    static std::minstd_rand random{std::random_device{}()};
-    g_port = static_cast<uint16_t>(49153 + random() % 16000);
     return bs_net_http_get(host, path, out, max_out);
 }
 
