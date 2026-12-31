@@ -330,19 +330,20 @@ void HomeShelf::RenderGames(core::Compositor& comp) {
 void HomeShelf::RenderSettings(core::Compositor& comp) {
     const float sw = comp.Width(), sh = comp.Height(), w = sw - kMargin * 2.0f;
     Text("SETTINGS", kMargin, 74.0f, 3.4f, kWhite);
-    const std::array<std::pair<std::string, std::string>, 5> rows = {{
+    const std::array<std::pair<std::string, std::string>, 6> rows = {{
         {"SCREEN", kDisplayLabels[settings_.display_mode]},
         {"SOUND OUTPUT", audio_.ActiveOutput().label},
         {"WIRELESS SURROUND ADDRESS", settings_.surround_hosts[settings_.surround_host_idx]},
         {"WIRELESS SURROUND PORT", std::to_string(settings_.udp_port)},
-        {"SCREENSAVER AFTER", kAerialLabels[settings_.aerial_timeout_idx]}
+        {"SCREENSAVER AFTER", kAerialLabels[settings_.aerial_timeout_idx]},
+        {"WATCH AS A REMOTE", settings_.watch_remote ? "ON, FOR ANYONE ON THIS NETWORK" : "OFF"}
     }};
     for (size_t i = 0; i < rows.size(); ++i) {
-        const float y = 130.0f + static_cast<float>(i) * 66.0f;
+        const float y = 130.0f + static_cast<float>(i) * 58.0f;
         const bool focused = i == settings_row_;
-        comp.DrawRoundedCard(kMargin + 6.0f, y, w - 12.0f, 54.0f, focused ? 0.14f : 0.09f, focused ? 0.28f : 0.12f, focused ? 0.40f : 0.18f, focused);
-        Text(rows[i].first, kMargin + 30.0f, y + 19.0f, 2.3f, kWhite);
-        TextRight(focused ? "< " + rows[i].second + " >" : rows[i].second, kMargin + w - 30.0f, y + 19.0f, 2.3f, kGreen, w * 0.55f);
+        comp.DrawRoundedCard(kMargin + 6.0f, y, w - 12.0f, 48.0f, focused ? 0.14f : 0.09f, focused ? 0.28f : 0.12f, focused ? 0.40f : 0.18f, focused);
+        Text(rows[i].first, kMargin + 30.0f, y + 16.0f, 2.3f, kWhite);
+        TextRight(focused ? "< " + rows[i].second + " >" : rows[i].second, kMargin + w - 30.0f, y + 16.0f, 2.3f, kGreen, w * 0.55f);
     }
     comp.DrawRect(kMargin, 484.0f, w, 340.0f, kPanel.r, kPanel.g, kPanel.b);
     const std::string problem = audio_.OutputProblem();

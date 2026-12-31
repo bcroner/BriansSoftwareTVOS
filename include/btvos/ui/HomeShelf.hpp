@@ -9,6 +9,7 @@
 #include "btvos/media/MediaEngine.hpp"
 #include "btvos/media/SpatialAudio.hpp"
 #include "btvos/net/Catalog.hpp"
+#include "btvos/net/WatchRemote.hpp"
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -31,6 +32,9 @@ public:
     void OpenUri(const std::string& uri);
     // One press. False when the press asks to leave the shell.
     bool Handle(core::InputAction action);
+    // Turns the watch remote on or off as the settings say, and does what it asks. Call every frame.
+    void ServeRemote();
+    bool RemoteRunning() const { return remote_.Running(); }
     void Update(float dt, float canvas_width);
     void Render(core::Compositor& comp);
     void ShowMessage(const std::string& text, float seconds = 5.0f);
@@ -86,6 +90,7 @@ private:
     net::CatalogSnapshot shown_;
     media::ImageLoader images_;
     core::TvSettings settings_;
+    net::WatchRemote remote_;
 
     ActiveScreen screen_{ActiveScreen::Home};
     bool control_center_open_{false};

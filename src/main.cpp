@@ -45,6 +45,7 @@ struct Shell {
         last = now;
         media.SetMaxFrameSize(width, height);
         comp.BeginFrame(width, height);
+        home.ServeRemote();
         home.Update(dt, comp.Width());
         if (media.AcquireLatestFrame(frame)) comp.UploadVideoFrame(frame.rgba.data(), frame.width, frame.height, frame.aspect);
         else if (!media.HasMedia() || media.State() == media::PlaybackState::Opening) comp.DropVideoFrame();
@@ -65,6 +66,7 @@ int RunScreen(Shell& shell) {
             drm.Suspend();
             while (shell.home.GameRunning() && !g_stop) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                shell.home.ServeRemote(); // only to say that a game is running
                 shell.home.Update(0.1f, shell.comp.Width());
             }
             drm.Resume();
@@ -119,6 +121,7 @@ int RunScreen(Shell& shell) {
             int w = 0, h = 0;
             SDL_GL_GetDrawableSize(window, &w, &h);
             shell.Frame(w, h);
+            if (shell.home.ShutdownRequested()) running = false; // chosen from the watch
             SDL_GL_SwapWindow(window);
             // Hidden windows and some drivers do not wait for the screen.
             const bool hidden = SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);

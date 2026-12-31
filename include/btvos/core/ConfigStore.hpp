@@ -22,6 +22,7 @@ struct TvSettings {
     size_t aerial_timeout_idx{1};
     uint16_t udp_port{9140};
     float volume{0.75f};
+    bool watch_remote{false}; // anyone on the network could use it, so it has to be asked for
     std::vector<std::string> surround_hosts{"127.0.0.1", "192.168.1.91", "239.255.9.14"};
     net::ServiceUrls services;
 };

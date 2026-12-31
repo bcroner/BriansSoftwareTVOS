@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BriansSoftwareTVOS VERSION 1.5.0 LANGUAGES C CXX)
+project(BriansSoftwareTVOS VERSION 1.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,6 +51,7 @@ add_library(btvos_core STATIC
     src/net/Catalog.cpp
     src/net/HttpClient.cpp
     src/net/TvosNetBridge.cpp
+    src/net/WatchRemote.cpp
     src/ui/FontRenderer.cpp
     src/ui/HomeShelf.cpp
     src/ui/HomeShelfRender.cpp

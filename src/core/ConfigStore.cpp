@@ -43,6 +43,7 @@ TvSettings ConfigStore::Parse(const std::string& text) {
         else if (key == "surround_host_idx" && Number(val, 0, 99, n)) cfg.surround_host_idx = static_cast<size_t>(n);
         else if (key == "aerial_timeout_idx" && Number(val, 0, 3, n)) cfg.aerial_timeout_idx = static_cast<size_t>(n);
         else if (key == "udp_port" && Number(val, 1024, 65534, n)) cfg.udp_port = static_cast<uint16_t>(n);
+        else if (key == "watch_remote" && Number(val, 0, 1, n)) cfg.watch_remote = n == 1;
         else if (key == "volume" && Number(val, 0, 1, n)) cfg.volume = static_cast<float>(n);
         else if (key == "surround_hosts") {
             std::vector<std::string> hosts;
@@ -76,6 +77,7 @@ std::string ConfigStore::Format(const TvSettings& cfg) {
         << "aerial_timeout_idx=" << cfg.aerial_timeout_idx << "\n"
         << "udp_port=" << cfg.udp_port << "\n"
         << "volume=" << cfg.volume << "\n"
+        << "watch_remote=" << (cfg.watch_remote ? 1 : 0) << "\n"
         << "flix_url=" << cfg.services.flix << "\n"
         << "music_url=" << cfg.services.music << "\n"
         << "bfsp_url=" << cfg.services.bfsp << "\n";

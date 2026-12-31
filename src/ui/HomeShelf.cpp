@@ -425,7 +425,7 @@ void HomeShelf::HandleGames(Nav dir) {
 }
 
 void HomeShelf::HandleSettings(Nav dir) {
-    constexpr size_t kRows = 5;
+    constexpr size_t kRows = 6;
     if (dir == Nav::Up) settings_row_ = Step(settings_row_, kRows, -1);
     else if (dir == Nav::Down) settings_row_ = Step(settings_row_, kRows, 1);
     else {
@@ -439,6 +439,8 @@ void HomeShelf::HandleSettings(Nav dir) {
             audio_.CycleOutputDevice(by);
         } else if (settings_row_ == 4) {
             settings_.aerial_timeout_idx = Step(settings_.aerial_timeout_idx, kAerialLabels.size(), by);
+        } else if (settings_row_ == 5) {
+            settings_.watch_remote = !settings_.watch_remote;
         } else {
             if (settings_row_ == 2) settings_.surround_host_idx = Step(settings_.surround_host_idx, settings_.surround_hosts.size(), by);
             else settings_.udp_port = static_cast<uint16_t>(std::clamp(settings_.udp_port + by, 1024, 65534));
@@ -490,6 +492,31 @@ void HomeShelf::HandleControlCenter(Nav dir) {
             case 7: if (select) shutdown_requested_ = true; break;
             default: break;
         }
+    }
+}
+
+void HomeShelf::ServeRemote() {
+    if (settings_.watch_remote != remote_.Running()) {
+        if (!settings_.watch_remote) remote_.Stop();
+        else if (!remote_.Start()) {
+            settings_.watch_remote = false;
+            ShowMessage("WATCH REMOTE CANNOT START: " + remote_.Problem(), 8.0f);
+        }
+    }
+    while (const auto press = remote_.Next()) {
+        if (press->new_watch) ShowMessage("A WATCH IS CONNECTED AS A REMOTE");
+        if (!GameRunning()) Handle(press->action);
+        const char* state = "IDLE";
+        switch (media_.State()) {
+            case PlaybackState::Opening: state = "OPENING"; break;
+            case PlaybackState::Playing: state = "PLAYING"; break;
+            case PlaybackState::Paused: state = "PAUSED"; break;
+            case PlaybackState::Failed: state = "FAILED"; break;
+            case PlaybackState::Idle:
+            case PlaybackState::Ended: break;
+        }
+        if (GameRunning()) remote_.Reply(*press, "GAME", static_cast<int>(audio_.Volume() * 100.0f + 0.5f), game_title_);
+        else remote_.Reply(*press, state, static_cast<int>(audio_.Volume() * 100.0f + 0.5f), media_.HasMedia() ? media_.Title() : "");
     }
 }
 

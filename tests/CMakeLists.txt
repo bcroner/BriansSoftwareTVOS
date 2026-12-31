@@ -2,6 +2,10 @@ add_executable(test_core test_core.cpp)
 target_link_libraries(test_core PRIVATE btvos_core)
 add_test(NAME core COMMAND test_core)
 
+add_executable(test_remote test_remote.cpp)
+target_link_libraries(test_remote PRIVATE btvos_core)
+add_test(NAME remote COMMAND ${CMAKE_COMMAND} -E env HOME=${CMAKE_CURRENT_BINARY_DIR}/remote-home $<TARGET_FILE:test_remote>)
+
 add_executable(test_zones test_zones.cpp)
 target_link_libraries(test_zones PRIVATE btvos_core)
 add_test(NAME zones COMMAND test_zones)

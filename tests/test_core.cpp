@@ -81,9 +81,11 @@ static void TestSettings() {
     s.surround_hosts = {"10.0.0.1", "10.0.0.2"};
     s.surround_host_idx = 1;
     s.services.flix = "http://box:8400";
+    s.watch_remote = true;
     const auto back = core::ConfigStore::Parse(core::ConfigStore::Format(s));
     CHECK_NEAR(back.volume, 0.4, 1e-6);
     CHECK(back.udp_port == 9200 && back.surround_hosts == s.surround_hosts && back.surround_host_idx == 1 && back.services.flix == "http://box:8400");
+    CHECK(back.watch_remote);
     const auto odd = core::ConfigStore::Parse("volume=nan\nudp_port=80\naudio_output_idx=9\nsurround_host_idx=7\nflix_url=https://x\nsurround_hosts=nope\nresolution_idx=0\njunk\n=\n");
     const core::TvSettings fresh;
     CHECK(odd.volume == fresh.volume && odd.udp_port == fresh.udp_port && odd.audio_output_idx == 0 && odd.surround_host_idx == 0);
